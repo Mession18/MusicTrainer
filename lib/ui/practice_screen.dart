@@ -1,0 +1,902 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../core/audio/audio_recorder_service.dart';
+import '../core/audio/note_converter.dart';
+import '../core/audio/tone_audio_service.dart';
+import '../core/score/practice_diagnostic_engine.dart';
+import '../core/score/practice_history_manager.dart';
+import '../core/score/score_model.dart';
+import 'fingerboard_widget.dart';
+import 'practice_report_dialog.dart';
+import 'sheet_music_painter.dart';
+
+enum PracticeMode {
+  waitForPitch, // Wait until the player plays the correct in-tune note
+  tempoFollow,   // Strict metronome tempo follow
+}
+
+enum CelloTrackMode {
+  full,          // 琴声范奏 + 节拍律动
+  metronomeOnly, // 纯节拍器伴奏 (独奏)
+  mute,          // 纯原声静音监听
+}
+
+class PracticeScreen extends StatefulWidget {
+  final MusicalScore initialScore;
+
+  const PracticeScreen({
+    super.key,
+    required this.initialScore,
+  });
+
+  @override
+  State<PracticeScreen> createState() => _PracticeScreenState();
+}
+
+class _PracticeScreenState extends State<PracticeScreen> {
+  late MusicalScore _score;
+  final AudioRecorderService _audioService = AudioRecorderService();
+  final ToneAudioService _toneService = ToneAudioService();
+  StreamSubscription<NoteInfo?>? _pitchSubscription;
+
+  PracticeMode _mode = PracticeMode.waitForPitch;
+  CelloTrackMode _trackMode = CelloTrackMode.full;
+  bool _showHandFrame = true;
+  DateTime? _sessionStartTime;
+  bool _isPlaying = false;
+  int _activeNoteIndex = 0;
+  NoteInfo? _currentDetectedNote;
+
+  // Tempo and metronome
+  double _tempoBpm = 60.0;
+  Timer? _tempoTimer;
+  int _inTuneHoldCounter = 0; // For wait-for-pitch stability
+
+  // A-B Looper & Slow-Down Practice
+  bool _isLoopActive = false;
+  int _loopStartIndex = 0;
+  int _loopEndIndex = 0;
+  bool _showLoopPanel = false;
+  double _speedMultiplier = 1.0;
+
+  // Statistics for current session
+  int _inTuneCount = 0;
+  int _sharpCount = 0;
+  int _flatCount = 0;
+  int _missedCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _score = widget.initialScore;
+    _tempoBpm = _score.tempoBpm;
+    _loopEndIndex = math.min(8, _score.allNotes.length - 1);
+    _resetPractice();
+  }
+
+  void _resetPractice() {
+    _toneService.stop();
+    setState(() {
+      _activeNoteIndex = 0;
+      _score.resetAllEvaluations();
+      _inTuneCount = 0;
+      _sharpCount = 0;
+      _flatCount = 0;
+      _missedCount = 0;
+      _inTuneHoldCounter = 0;
+    });
+  }
+
+  void _togglePlayPause() async {
+    if (_isPlaying) {
+      _stopPractice();
+    } else {
+      await _startPractice();
+    }
+  }
+
+  Future<void> _startPractice() async {
+    final ok = await _audioService.start();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法开启麦克风，请检查录音权限')),
+        );
+      }
+      return;
+    }
+
+    _sessionStartTime ??= DateTime.now();
+
+    setState(() {
+      _isPlaying = true;
+    });
+
+    _pitchSubscription = _audioService.pitchStream.listen(_onPitchDetected);
+
+    if (_mode == PracticeMode.tempoFollow) {
+      _playCurrentNoteTone();
+      _startTempoTimer();
+    }
+  }
+
+  void _stopPractice() {
+    _tempoTimer?.cancel();
+    _tempoTimer = null;
+    _pitchSubscription?.cancel();
+    _pitchSubscription = null;
+    _audioService.stop();
+    _toneService.stop();
+
+    setState(() {
+      _isPlaying = false;
+      _currentDetectedNote = null;
+    });
+  }
+
+  void _playCurrentNoteTone() {
+    if (_activeNoteIndex >= _score.allNotes.length) return;
+    final currentNote = _score.allNotes[_activeNoteIndex];
+
+    final measure = _score.measures.firstWhere(
+      (m) => m.number == currentNote.measureNumber,
+      orElse: () => _score.measures.first,
+    );
+    final int beatsPerMeasure = measure.timeSignatureNumerator;
+    final int currentBeat = (currentNote.startBeat % beatsPerMeasure).floor() + 1;
+    final bool isDownbeat = currentBeat == 1;
+
+    if (_trackMode == CelloTrackMode.full) {
+      if (!currentNote.isRest) {
+        final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
+        _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
+      }
+      _toneService.playClick(isDownbeat: isDownbeat);
+    } else if (_trackMode == CelloTrackMode.metronomeOnly) {
+      _toneService.playClick(isDownbeat: isDownbeat);
+    }
+  }
+
+  void _startTempoTimer() {
+    _tempoTimer?.cancel();
+    if (_activeNoteIndex >= _score.allNotes.length) return;
+
+    final currentNote = _score.allNotes[_activeNoteIndex];
+    final beatDurationMs = (60000.0 / _tempoBpm) * currentNote.durationBeats;
+
+    _tempoTimer = Timer(Duration(milliseconds: beatDurationMs.toInt()), () {
+      if (!mounted || !_isPlaying) return;
+      _evaluateAndAdvanceInTempoMode();
+    });
+  }
+
+  void _evaluateAndAdvanceInTempoMode() {
+    final note = _score.allNotes[_activeNoteIndex];
+
+    if (!note.isRest && !note.isEvaluated) {
+      if (_currentDetectedNote != null && _currentDetectedNote!.frequency > 50) {
+        final evaluated = NoteConverter.evaluateAgainstTarget(
+          _currentDetectedNote!.frequency,
+          note.midi,
+        );
+        note.isEvaluated = true;
+        note.evaluationStatus = evaluated.status;
+        note.detectedCents = evaluated.cents;
+
+        if (evaluated.status == PitchStatus.inTune) {
+          _inTuneCount++;
+        } else if (evaluated.status == PitchStatus.sharp) {
+          _sharpCount++;
+        } else {
+          _flatCount++;
+        }
+      } else {
+        note.isEvaluated = true;
+        _missedCount++;
+      }
+    }
+
+    final maxTargetIndex = _isLoopActive
+        ? math.min(_loopEndIndex, _score.allNotes.length - 1)
+        : _score.allNotes.length - 1;
+
+    if (_activeNoteIndex < maxTargetIndex) {
+      setState(() {
+        _activeNoteIndex++;
+      });
+      _playCurrentNoteTone();
+      _startTempoTimer();
+    } else if (_isLoopActive) {
+      // Loop back to start index
+      setState(() {
+        _activeNoteIndex = _loopStartIndex;
+        for (int i = _loopStartIndex; i <= maxTargetIndex; i++) {
+          _score.allNotes[i].resetEvaluation();
+        }
+      });
+      _playCurrentNoteTone();
+      _startTempoTimer();
+    } else {
+      _toneService.stop();
+      _finishPracticeSession();
+    }
+  }
+
+  void _onPitchDetected(NoteInfo? detected) {
+    if (!mounted || !_isPlaying) return;
+
+    setState(() {
+      _currentDetectedNote = detected;
+    });
+
+    if (_activeNoteIndex >= _score.allNotes.length) return;
+    final targetNote = _score.allNotes[_activeNoteIndex];
+
+    if (targetNote.isRest) {
+      _advanceToNextNote();
+      return;
+    }
+
+    if (detected == null || detected.frequency < 50) return;
+
+    final evaluated = NoteConverter.evaluateAgainstTarget(
+      detected.frequency,
+      targetNote.midi,
+    );
+
+    if (_mode == PracticeMode.waitForPitch) {
+      if (evaluated.status == PitchStatus.inTune) {
+        _inTuneHoldCounter++;
+        if (_inTuneHoldCounter >= 2) {
+          targetNote.isEvaluated = true;
+          targetNote.evaluationStatus = PitchStatus.inTune;
+          targetNote.detectedCents = evaluated.cents;
+          _inTuneCount++;
+
+          _advanceToNextNote();
+        }
+      } else {
+        _inTuneHoldCounter = 0;
+        setState(() {
+          targetNote.isEvaluated = true;
+          targetNote.evaluationStatus = evaluated.status;
+          targetNote.detectedCents = evaluated.cents;
+        });
+      }
+    }
+  }
+
+  void _advanceToNextNote() {
+    _inTuneHoldCounter = 0;
+    final maxTargetIndex = _isLoopActive
+        ? math.min(_loopEndIndex, _score.allNotes.length - 1)
+        : _score.allNotes.length - 1;
+
+    if (_activeNoteIndex < maxTargetIndex) {
+      setState(() {
+        _activeNoteIndex++;
+      });
+    } else if (_isLoopActive) {
+      setState(() {
+        _activeNoteIndex = _loopStartIndex;
+        for (int i = _loopStartIndex; i <= maxTargetIndex; i++) {
+          _score.allNotes[i].resetEvaluation();
+        }
+      });
+    } else {
+      _finishPracticeSession();
+    }
+  }
+
+  void _finishPracticeSession() {
+    _stopPractice();
+    _showSummaryDialog();
+  }
+
+  void _showSummaryDialog() {
+    final durationSec = _sessionStartTime != null
+        ? DateTime.now().difference(_sessionStartTime!).inSeconds
+        : 60;
+    _sessionStartTime = null;
+
+    final report = PracticeDiagnosticEngine.analyze(
+      _score,
+      inTuneCount: _inTuneCount,
+      sharpCount: _sharpCount,
+      flatCount: _flatCount,
+      missedCount: _missedCount,
+    );
+
+    final totalNotes = _inTuneCount + _sharpCount + _flatCount + _missedCount;
+    final int accuracy = totalNotes > 0 ? ((_inTuneCount / totalNotes) * 100).round() : 0;
+    final weaknesses = report.diagnostics.where((d) => d.isWeakness).toList();
+    final primaryWeakness = weaknesses.isNotEmpty ? weaknesses.first.skillTitle : null;
+
+    final record = PracticeRecord(
+      id: 'rec_${DateTime.now().millisecondsSinceEpoch}',
+      scoreId: _score.id,
+      scoreTitle: _score.title,
+      timestamp: DateTime.now(),
+      durationSeconds: math.max(10, durationSec),
+      totalNotes: math.max(1, totalNotes),
+      inTuneNotes: _inTuneCount,
+      accuracy: accuracy,
+      stageLevel: _score.stageLevel,
+      primaryWeakness: primaryWeakness,
+    );
+    PracticeHistoryManager().addRecord(record);
+
+    PracticeReportDialog.show(
+      context,
+      report: report,
+      onRetry: _resetPractice,
+    );
+  }
+
+  @override
+  void dispose() {
+    _stopPractice();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentTargetNote = (_activeNoteIndex < _score.allNotes.length)
+        ? _score.allNotes[_activeNoteIndex]
+        : null;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_score.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(
+              '${_score.composer} · ${_score.keySignature}',
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+          ],
+        ),
+        actions: [
+          // Hand Frame Overlay Toggle
+          IconButton(
+            icon: Icon(
+              Icons.back_hand,
+              color: _showHandFrame ? const Color(0xFF00CEC9) : Colors.grey,
+              size: 20,
+            ),
+            tooltip: _showHandFrame ? '手型骨架透视: 已开启' : '手型骨架透视: 已隐藏',
+            onPressed: () {
+              setState(() {
+                _showHandFrame = !_showHandFrame;
+              });
+            },
+          ),
+          // A-B Looper Panel Toggle
+          IconButton(
+            icon: Icon(
+              Icons.repeat,
+              color: _isLoopActive
+                  ? const Color(0xFFE67E22)
+                  : (_showLoopPanel ? const Color(0xFF6C5CE7) : Colors.grey),
+              size: 20,
+            ),
+            tooltip: 'A-B 分段慢练',
+            onPressed: () {
+              setState(() {
+                _showLoopPanel = !_showLoopPanel;
+              });
+            },
+          ),
+          // Track Mode (Accompaniment / Solo) Selector Popup
+          PopupMenuButton<CelloTrackMode>(
+            icon: Icon(
+              _trackMode == CelloTrackMode.full
+                  ? Icons.music_note
+                  : _trackMode == CelloTrackMode.metronomeOnly
+                      ? Icons.timer
+                      : Icons.volume_off,
+              color: _trackMode == CelloTrackMode.mute ? Colors.grey : const Color(0xFF6C5CE7),
+              size: 20,
+            ),
+            tooltip: '伴奏/独奏模式切换',
+            onSelected: (mode) {
+              setState(() {
+                _trackMode = mode;
+                if (mode == CelloTrackMode.mute) {
+                  _toneService.stop();
+                }
+              });
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: CelloTrackMode.full,
+                child: Row(
+                  children: [
+                    Icon(Icons.music_note, color: Color(0xFF6C5CE7), size: 18),
+                    SizedBox(width: 8),
+                    Text('琴声范奏 + 节拍律动'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: CelloTrackMode.metronomeOnly,
+                child: Row(
+                  children: [
+                    Icon(Icons.timer, color: Color(0xFFE67E22), size: 18),
+                    SizedBox(width: 8),
+                    Text('纯节拍器伴奏 (独奏)'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: CelloTrackMode.mute,
+                child: Row(
+                  children: [
+                    Icon(Icons.volume_off, color: Colors.grey, size: 18),
+                    SizedBox(width: 8),
+                    Text('纯现场原声 (全静音)'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          // Mode switch button
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text(_mode == PracticeMode.waitForPitch ? '等音' : '节拍'),
+              selected: true,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) {
+                if (_isPlaying) _stopPractice();
+                setState(() {
+                  _mode = _mode == PracticeMode.waitForPitch
+                      ? PracticeMode.tempoFollow
+                      : PracticeMode.waitForPitch;
+                });
+              },
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // 1. Current Target Note Status Banner
+          _buildTargetNoteBanner(currentTargetNote),
+
+          // 2. A-B Loop & Slow Practice Toolbar
+          _buildLoopToolbar(),
+
+          // 3. Visual Pendulum & Beat Pulse Indicator
+          _buildBeatPulseIndicator(currentTargetNote),
+
+          // 4. Dynamic Sheet Music Canvas
+          Expanded(
+            flex: 3,
+            child: Container(
+              color: const Color(0xFFF9FAFC),
+              alignment: Alignment.center,
+              child: SheetMusicWidget(
+                score: _score,
+                activeNoteIndex: _activeNoteIndex,
+                currentDetectedNote: _currentDetectedNote,
+              ),
+            ),
+          ),
+
+          // 5. Cello Interactive Fingerboard (4 strings + active pitch slide guide)
+          Expanded(
+            flex: 3,
+            child: CelloFingerboardWidget(
+              targetMidi: currentTargetNote?.midi,
+              currentDetectedNote: _currentDetectedNote,
+              showHandFrame: _showHandFrame,
+            ),
+          ),
+
+          // 6. Practice Control Bar & Metronome
+          _buildControlBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBeatPulseIndicator(ScoreNote? currentTargetNote) {
+    if (currentTargetNote == null) return const SizedBox.shrink();
+
+    final measure = _score.measures.firstWhere(
+      (m) => m.number == currentTargetNote.measureNumber,
+      orElse: () => _score.measures.first,
+    );
+    final int beatsPerMeasure = measure.timeSignatureNumerator;
+    final int currentBeat = (currentTargetNote.startBeat % beatsPerMeasure).floor() + 1;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F9FA),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade300, width: 0.8),
+        ),
+      ),
+      child: Row(
+        children: [
+          // Measure info tag
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFF34495E),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              '第${currentTargetNote.measureNumber}小节 · ${measure.timeSignatureNumerator}/${measure.timeSignatureDenominator}',
+              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (_isLoopActive)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE67E22).withAlpha(30),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: const Color(0xFFE67E22), width: 0.8),
+              ),
+              child: Text(
+                '🔄 A-B 循环 (${_loopStartIndex + 1}→${_loopEndIndex + 1})',
+                style: const TextStyle(color: Color(0xFFE67E22), fontSize: 10, fontWeight: FontWeight.bold),
+              ),
+            ),
+          const Spacer(),
+          // Beat pulse lights
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(beatsPerMeasure, (index) {
+              final beatNum = index + 1;
+              final isCurrent = beatNum == currentBeat;
+              final isDownbeat = beatNum == 1;
+
+              Color pulseColor = isDownbeat ? const Color(0xFFE67E22) : const Color(0xFF6C5CE7);
+
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                padding: EdgeInsets.symmetric(horizontal: isCurrent ? 7 : 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isCurrent ? pulseColor : Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isCurrent ? pulseColor : Colors.grey.shade300,
+                    width: isCurrent ? 1.5 : 1.0,
+                  ),
+                  boxShadow: isCurrent
+                      ? [
+                          BoxShadow(
+                            color: pulseColor.withAlpha(90),
+                            blurRadius: 5,
+                            spreadRadius: 1,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isDownbeat && isCurrent) ...[
+                      const Icon(Icons.flash_on, size: 9, color: Colors.white),
+                      const SizedBox(width: 1),
+                    ],
+                    Text(
+                      '$beatNum${isDownbeat ? '强' : ''}',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                        color: isCurrent ? Colors.white : Colors.black54,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoopToolbar() {
+    if (!_showLoopPanel) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      color: const Color(0xFFEDF2F7),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              // A-B Switch
+              InkWell(
+                onTap: () {
+                  setState(() {
+                    _isLoopActive = !_isLoopActive;
+                  });
+                },
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _isLoopActive ? const Color(0xFFE67E22) : Colors.grey.shade400,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _isLoopActive ? Icons.repeat_one : Icons.repeat,
+                        size: 13,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        _isLoopActive ? '循环中' : '已停用',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+
+              // Set A Point button
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  setState(() {
+                    _loopStartIndex = _activeNoteIndex;
+                    if (_loopEndIndex <= _loopStartIndex) {
+                      _loopEndIndex = math.min(_activeNoteIndex + 4, _score.allNotes.length - 1);
+                    }
+                  });
+                },
+                child: Text('设A点 (${_loopStartIndex + 1})', style: const TextStyle(fontSize: 11)),
+              ),
+              const SizedBox(width: 4),
+
+              // Set B Point button
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  setState(() {
+                    _loopEndIndex = math.max(_activeNoteIndex, _loopStartIndex + 1);
+                  });
+                },
+                child: Text('设B点 (${_loopEndIndex + 1})', style: const TextStyle(fontSize: 11)),
+              ),
+
+              const Spacer(),
+              // Close button
+              IconButton(
+                icon: const Icon(Icons.close, size: 16),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                onPressed: () {
+                  setState(() {
+                    _showLoopPanel = false;
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          // Speed Presets Row (0.5x, 0.75x, 1.0x)
+          Row(
+            children: [
+              const Text('慢练倍速:', style: TextStyle(fontSize: 11, color: Colors.black87, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 6),
+              ...[0.5, 0.75, 1.0].map((rate) {
+                final isSelected = (_speedMultiplier - rate).abs() < 0.01;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(
+                      rate == 0.5 ? '0.5x 慢速' : rate == 0.75 ? '0.75x 稳固' : '1.0x 原速',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        color: isSelected ? Colors.white : Colors.black87,
+                      ),
+                    ),
+                    selected: isSelected,
+                    selectedColor: const Color(0xFF6C5CE7),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (val) {
+                      if (val) {
+                        setState(() {
+                          _speedMultiplier = rate;
+                          _tempoBpm = _score.tempoBpm * rate;
+                        });
+                      }
+                    },
+                  ),
+                );
+              }),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTargetNoteBanner(ScoreNote? target) {
+    if (target == null) return const SizedBox.shrink();
+
+    final fingering = target.recommendedFingering;
+    final detectedCents = _currentDetectedNote != null
+        ? NoteConverter.calculateCents(_currentDetectedNote!.frequency, NoteConverter.midiToFrequency(target.midi))
+        : 0.0;
+
+    Color badgeColor = Colors.grey;
+    String statusText = '请演奏当前音符';
+    String guideText = '等待发音...';
+
+    if (_currentDetectedNote != null && _currentDetectedNote!.frequency > 50) {
+      if (detectedCents.abs() <= 10) {
+        badgeColor = const Color(0xFF2ECC71);
+        statusText = '✓ 音准完美！';
+        guideText = '保持当前手型';
+      } else if (detectedCents > 10) {
+        badgeColor = const Color(0xFFE67E22);
+        statusText = '↑ 偏高 +${detectedCents.toInt()} 音分';
+        guideText = '手指往琴枕微滑';
+      } else {
+        badgeColor = const Color(0xFF3498DB);
+        statusText = '↓ 偏低 ${detectedCents.toInt()} 音分';
+        guideText = '手指往琴身延伸';
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      color: badgeColor.withAlpha(20),
+      child: Row(
+        children: [
+          // Target note badge & fingering
+          Expanded(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2C3E50),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    target.displayName,
+                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                // Audition button to hear current note
+                IconButton(
+                  icon: const Icon(Icons.volume_up, size: 20, color: Color(0xFF2C3E50)),
+                  tooltip: '试听目标音',
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  constraints: const BoxConstraints(),
+                  onPressed: () {
+                    _toneService.playMidiNote(target.midi, durationSeconds: 0.8);
+                  },
+                ),
+                const SizedBox(width: 4),
+                if (fingering != null)
+                  Flexible(
+                    child: Text(
+                      '${fingering.string.name.split(' ')[0]} ${fingering.position.shortName} · ${fingering.finger.label}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black87),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Live Cents Tag - Two lines (Top: deviation, Bottom: finger guide)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                statusText,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeColor),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                guideText,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: badgeColor == Colors.grey ? Colors.grey.shade600 : badgeColor.withAlpha(220),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlBar() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(15),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Reset button
+            IconButton(
+              onPressed: _resetPractice,
+              icon: const Icon(Icons.refresh),
+              tooltip: '重新开始',
+            ),
+
+            // Tempo Controller (BPM)
+            Row(
+              children: [
+                const Icon(Icons.speed, size: 20, color: Colors.grey),
+                const SizedBox(width: 4),
+                Text('${_tempoBpm.toInt()} BPM', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                IconButton(
+                  icon: const Icon(Icons.remove_circle_outline, size: 20),
+                  onPressed: () {
+                    if (_tempoBpm > 40) setState(() => _tempoBpm -= 5);
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.add_circle_outline, size: 20),
+                  onPressed: () {
+                    if (_tempoBpm < 180) setState(() => _tempoBpm += 5);
+                  },
+                ),
+              ],
+            ),
+
+            // Big Start/Pause Button
+            ElevatedButton.icon(
+              onPressed: _togglePlayPause,
+              icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
+              label: Text(_isPlaying ? '暂停' : '开始练琴'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _isPlaying ? Colors.amber.shade700 : const Color(0xFF6C5CE7),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
