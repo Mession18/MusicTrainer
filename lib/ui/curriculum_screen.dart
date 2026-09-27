@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/score/cello_curriculum.dart';
 import '../core/score/score_model.dart';
 import 'practice_screen.dart';
+import 'bowing_screen.dart';
 
 class CurriculumScreen extends StatefulWidget {
   const CurriculumScreen({super.key});
@@ -55,6 +56,22 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
     return Scaffold(
       appBar: AppBar(
         title: const Text('大提琴体系化教学与各阶段跟练', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const BowingScreen()),
+              );
+            },
+            icon: const Icon(Icons.auto_stories, size: 16),
+            label: const Text('运弓工坊'),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF6C5CE7),
+              textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,

@@ -1,98 +1,99 @@
-import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-
-class ToneAudioSynthesizer {
-  /// Generates a valid 16-bit PCM WAV file in memory with cello-like warm harmonics and ADSR envelope.
-  static Uint8List generateToneWav({
-    required double frequency,
-    required double durationSeconds,
-    int sampleRate = 22050,
-    double volume = 0.6,
-  }) {
-    final int numSamples = math.max(1, (sampleRate * durationSeconds).round());
-    final int dataSize = numSamples * 2;
-    final int fileSize = 36 + dataSize;
-
-    final ByteData byteData = ByteData(44 + dataSize);
-
-    // RIFF chunk
-    byteData.setUint8(0, 0x52); // 'R'
-    byteData.setUint8(1, 0x49); // 'I'
-    byteData.setUint8(2, 0x46); // 'F'
-    byteData.setUint8(3, 0x46); // 'F'
-    byteData.setUint32(4, fileSize, Endian.little);
-    byteData.setUint8(8, 0x57);  // 'W'
-    byteData.setUint8(9, 0x41);  // 'A'
-    byteData.setUint8(10, 0x56); // 'V'
-    byteData.setUint8(11, 0x45); // 'E'
-
-    // fmt chunk
-    byteData.setUint8(12, 0x66); // 'f'
-    byteData.setUint8(13, 0x6D); // 'm'
-    byteData.setUint8(14, 0x74); // 't'
-    byteData.setUint8(15, 0x20); // ' '
-    byteData.setUint32(16, 16, Endian.little); // PCM
-    byteData.setUint16(20, 1, Endian.little);  // Format = 1
-    byteData.setUint16(22, 1, Endian.little);  // Channels = 1 (Mono)
-    byteData.setUint32(24, sampleRate, Endian.little);
-    byteData.setUint32(28, sampleRate * 2, Endian.little); // Byte rate
-    byteData.setUint16(32, 2, Endian.little);  // Block align
-    byteData.setUint16(34, 16, Endian.little); // Bits per sample
-
-    // data chunk
-    byteData.setUint8(36, 0x64); // 'd'
-    byteData.setUint8(37, 0x61); // 'a'
-    byteData.setUint8(38, 0x74); // 't'
-    byteData.setUint8(39, 0x61); // 'a'
-    byteData.setUint32(40, dataSize, Endian.little);
-
-    final double attackDuration = math.min(0.03, durationSeconds * 0.15);
-    final double releaseDuration = math.min(0.05, durationSeconds * 0.2);
-    final int attackSamples = (sampleRate * attackDuration).round();
-    final int releaseSamples = (sampleRate * releaseDuration).round();
-    final int releaseStart = numSamples - releaseSamples;
-
-    for (int i = 0; i < numSamples; i++) {
-      final double t = i / sampleRate;
-
-      // ADSR Envelope
-      double env = 1.0;
-      if (i < attackSamples && attackSamples > 0) {
-        env = i / attackSamples;
-      } else if (i >= releaseStart && releaseSamples > 0) {
-        env = (numSamples - i) / releaseSamples;
-      } else {
-        final progress = (i - attackSamples) / math.max(1, (numSamples - attackSamples));
-        env = 1.0 - 0.15 * progress;
-      }
-
-      // Cello-like harmonic blend: fundamental + 2nd, 3rd, 4th harmonics
-      final double s1 = math.sin(2 * math.pi * frequency * t);
-      final double s2 = 0.5 * math.sin(4 * math.pi * frequency * t);
-      final double s3 = 0.25 * math.sin(6 * math.pi * frequency * t);
-      final double s4 = 0.12 * math.sin(8 * math.pi * frequency * t);
-      final double wave = (s1 + s2 + s3 + s4) / 1.87 * env * volume;
-
-      final int sampleInt16 = (wave.clamp(-1.0, 1.0) * 32767).round();
-      byteData.setInt16(44 + i * 2, sampleInt16, Endian.little);
-    }
-
-    return byteData.buffer.asUint8List();
-  }
-}
+import 'package:cello_practice/core/audio/tone_audio_service.dart';
+import 'package:cello_practice/core/cello/bowing_techniques.dart';
 
 void main() {
-  test('ToneAudioSynthesizer generates valid WAV byte array', () {
-    final bytes = ToneAudioSynthesizer.generateToneWav(
-      frequency: 220.0, // A3
-      durationSeconds: 0.5,
-    );
-    expect(bytes.length, greaterThan(44));
-    // Verify RIFF header
-    expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
-    expect(String.fromCharCodes(bytes.sublist(8, 12)), 'WAVE');
-    expect(String.fromCharCodes(bytes.sublist(12, 16)), 'fmt ');
-    expect(String.fromCharCodes(bytes.sublist(36, 40)), 'data');
+  group('ToneAudioService & Sound Synthesis Tests', () {
+    test('ToneAudioService.generateToneWav generates valid WAV with brightness', () {
+      final bytesBright = ToneAudioService.generateToneWav(
+        frequency: 220.0, // A3
+        durationSeconds: 0.5,
+        brightness: 1.0, // Sul Ponticello bright
+      );
+      expect(bytesBright.length, greaterThan(44));
+      expect(String.fromCharCodes(bytesBright.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(bytesBright.sublist(8, 12)), 'WAVE');
+      expect(String.fromCharCodes(bytesBright.sublist(12, 16)), 'fmt ');
+      expect(String.fromCharCodes(bytesBright.sublist(36, 40)), 'data');
+
+      final bytesMellow = ToneAudioService.generateToneWav(
+        frequency: 220.0,
+        durationSeconds: 0.5,
+        brightness: 0.15, // Sul Tasto mellow
+      );
+      expect(bytesMellow.length, equals(bytesBright.length));
+    });
+
+    test('ToneAudioService.generateClickWav generates valid downbeat and upbeat click', () {
+      final downClick = ToneAudioService.generateClickWav(isDownbeat: true);
+      final upClick = ToneAudioService.generateClickWav(isDownbeat: false);
+      expect(downClick.length, greaterThan(44));
+      expect(upClick.length, greaterThan(44));
+      expect(String.fromCharCodes(downClick.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(upClick.sublist(0, 4)), 'RIFF');
+    });
+  });
+
+  group('Cello Bowing Pedagogy Masterclass Tests', () {
+    test('Verifies 3 physical pillars exist with rules and practical tips', () {
+      final pillars = CelloBowingPedagogy.pillars;
+      expect(pillars.length, 3);
+      expect(pillars.any((p) => p.title.contains('弓速')), isTrue);
+      expect(pillars.any((p) => p.title.contains('重力')), isTrue);
+      expect(pillars.any((p) => p.title.contains('接触点')), isTrue);
+      for (final p in pillars) {
+        expect(p.practicalTips.isNotEmpty, isTrue);
+        expect(p.physicsRule.isNotEmpty, isTrue);
+      }
+    });
+
+    test('Verifies 5 contact zones from Sul Ponticello to Sul Tasto', () {
+      final zones = CelloBowingPedagogy.contactZones;
+      expect(zones.length, 5);
+      expect(zones[0].italianTerm, contains('Ponticello'));
+      expect(zones[2].italianTerm, contains('Ordinario'));
+      expect(zones[4].italianTerm, contains('Sul Tasto'));
+
+      // Harmonic brightness descends from Zone 1 to Zone 5
+      expect(zones[0].harmonicBrightness, greaterThan(zones[2].harmonicBrightness));
+      expect(zones[2].harmonicBrightness, greaterThan(zones[4].harmonicBrightness));
+    });
+
+    test('Verifies 4 bow segments spanning 0% to 100% of bow length', () {
+      final segments = CelloBowingPedagogy.bowSegments;
+      expect(segments.length, 4);
+      expect(segments[0].name, contains('弓根'));
+      expect(segments[1].name, contains('平衡点'));
+      expect(segments[2].name, contains('中弓'));
+      expect(segments[3].name, contains('弓尖'));
+
+      expect(segments[0].startPercent, 0.0);
+      expect(segments.last.endPercent, 1.0);
+    });
+
+    test('Verifies 8 classical bowing techniques with audio frequencies and steps', () {
+      final techniques = CelloBowingPedagogy.techniques;
+      expect(techniques.length, greaterThanOrEqualTo(8));
+
+      final detache = techniques.firstWhere((t) => t.id == 'grand_detache');
+      expect(detache.name, '全弓分弓');
+      expect(detache.demoFrequency, greaterThan(0));
+
+      final spiccato = techniques.firstWhere((t) => t.id == 'spiccato');
+      expect(spiccato.name, '弹跳弓 / 离地跳音');
+      expect(spiccato.practiceSteps, isNotEmpty);
+      expect(spiccato.commonPitfalls, isNotEmpty);
+    });
+
+    test('Verifies 4 common bowing faults and scientific remedies', () {
+      final faults = CelloBowingPedagogy.commonFaults;
+      expect(faults.length, greaterThanOrEqualTo(4));
+      for (final fault in faults) {
+        expect(fault.symptom.isNotEmpty, isTrue);
+        expect(fault.rootCause.isNotEmpty, isTrue);
+        expect(fault.diagnosticMethod.isNotEmpty, isTrue);
+        expect(fault.solutions.length, greaterThanOrEqualTo(3));
+      }
+    });
   });
 }

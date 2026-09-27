@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/audio/audio_recorder_service.dart';
 import '../core/audio/note_converter.dart';
+import '../core/audio/tone_audio_service.dart';
 import '../core/cello/cello_constants.dart';
 
 class CelloTunerView extends StatefulWidget {
@@ -81,43 +82,58 @@ class _CelloTunerViewState extends State<CelloTunerView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '大提琴标准空弦基准',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.grey),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  '大提琴标准空弦基准',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.grey),
+                ),
+                Text(
+                  '点击卡片可听示范音 🔊',
+                  style: TextStyle(fontSize: 11, color: Colors.purple.shade400, fontWeight: FontWeight.w600),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: CelloString.values.reversed.map((s) {
                 final isMatching = currentNote?.noteNameWithOctave == s.openNoteName;
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isMatching ? Colors.green.shade600 : Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isMatching ? Colors.green.shade800 : Colors.grey.shade300,
-                      width: 1.5,
+                return InkWell(
+                  onTap: () {
+                    ToneAudioService().playMidiNote(s.openMidi, durationSeconds: 2.0);
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isMatching ? Colors.green.shade600 : Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isMatching ? Colors.green.shade800 : Colors.grey.shade300,
+                        width: 1.5,
+                      ),
                     ),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        s.openNoteName,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isMatching ? Colors.white : Colors.black87,
+                    child: Column(
+                      children: [
+                        Text(
+                          s.openNoteName,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: isMatching ? Colors.white : Colors.black87,
+                          ),
                         ),
-                      ),
-                      Text(
-                        '${s.standardFrequency.toStringAsFixed(1)}Hz',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: isMatching ? Colors.white70 : Colors.grey.shade600,
+                        Text(
+                          '${s.standardFrequency.toStringAsFixed(1)}Hz',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: isMatching ? Colors.white70 : Colors.grey.shade600,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               }).toList(),

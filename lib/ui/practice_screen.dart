@@ -118,6 +118,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_mode == PracticeMode.tempoFollow) {
       _playCurrentNoteTone();
       _startTempoTimer();
+    } else if (_trackMode == CelloTrackMode.full) {
+      // In Wait-for-pitch mode, immediately play the first target note as guide!
+      _playCurrentNoteTone();
     }
   }
 
@@ -277,6 +280,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
       setState(() {
         _activeNoteIndex++;
       });
+      if (_trackMode == CelloTrackMode.full) {
+        _playCurrentNoteTone();
+      }
     } else if (_isLoopActive) {
       setState(() {
         _activeNoteIndex = _loopStartIndex;
@@ -284,6 +290,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
           _score.allNotes[i].resetEvaluation();
         }
       });
+      if (_trackMode == CelloTrackMode.full) {
+        _playCurrentNoteTone();
+      }
     } else {
       _finishPracticeSession();
     }
