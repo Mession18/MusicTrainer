@@ -17,9 +17,14 @@ enum PracticeMode {
 }
 
 enum CelloTrackMode {
-  full,          // 琴声范奏 + 节拍律动
-  metronomeOnly, // 纯节拍器伴奏 (独奏)
-  mute,          // 纯原声静音监听
+  full(label: '琴声+节拍', icon: Icons.volume_up),
+  melodyOnly(label: '纯琴声跟练', icon: Icons.music_note),
+  metronomeOnly(label: '纯节拍器', icon: Icons.timer),
+  solo(label: '原声监听', icon: Icons.mic);
+
+  final String label;
+  final IconData icon;
+  const CelloTrackMode({required this.label, required this.icon});
 }
 
 class PracticeScreen extends StatefulWidget {
@@ -47,6 +52,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
   bool _isPlaying = false;
   int _activeNoteIndex = 0;
   NoteInfo? _currentDetectedNote;
+
+  // Real-time staff pitch trajectory and live note tracking
+  final List<PitchTrajectoryPoint> _pitchTrajectory = [];
+  DateTime _currentNoteStartTime = DateTime.now();
+  int _currentNotePitchSamples = 0;
+  int _currentNoteInTuneSamples = 0;
 
   // Tempo and metronome
   double _tempoBpm = 60.0;
@@ -85,6 +96,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _flatCount = 0;
       _missedCount = 0;
       _inTuneHoldCounter = 0;
+      _pitchTrajectory.clear();
+      _currentNotePitchSamples = 0;
+      _currentNoteInTuneSamples = 0;
+      _currentNoteStartTime = DateTime.now();
     });
   }
 
@@ -108,6 +123,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
 
     _sessionStartTime ??= DateTime.now();
+    _currentNoteStartTime = DateTime.now();
+    _currentNotePitchSamples = 0;
+    _currentNoteInTuneSamples = 0;
 
     setState(() {
       _isPlaying = true;
@@ -118,7 +136,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_mode == PracticeMode.tempoFollow) {
       _playCurrentNoteTone();
       _startTempoTimer();
-    } else if (_trackMode == CelloTrackMode.full) {
+    } else if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
       // In Wait-for-pitch mode, immediately play the first target note as guide!
       _playCurrentNoteTone();
     }
@@ -144,7 +162,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
     // In wait-for-pitch mode: only play cello reference tone, NEVER play metronome click!
     if (_mode == PracticeMode.waitForPitch) {
-      if (_trackMode == CelloTrackMode.full && !currentNote.isRest) {
+      if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
         final double durationSec = math.max(0.6, (60.0 / _tempoBpm) * currentNote.durationBeats);
         _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
       }
@@ -163,18 +181,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final int roundedBeat = beatInMeasure.round();
     final bool isDownbeat = isOnBeat && (roundedBeat == 0 || roundedBeat == beatsPerMeasure);
 
-    if (_trackMode == CelloTrackMode.full) {
-      if (!currentNote.isRest) {
-        final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
-        _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
-      }
-      if (isOnBeat) {
-        _toneService.playClick(isDownbeat: isDownbeat);
-      }
-    } else if (_trackMode == CelloTrackMode.metronomeOnly) {
-      if (isOnBeat) {
-        _toneService.playClick(isDownbeat: isDownbeat);
-      }
+    // Play cello tone if full or melodyOnly
+    if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
+      final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
+      _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
+    }
+
+    // Play metronome click if full or metronomeOnly
+    if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.metronomeOnly) && isOnBeat) {
+      _toneService.playClick(isDownbeat: isDownbeat);
     }
   }
 
@@ -194,28 +209,29 @@ class _PracticeScreenState extends State<PracticeScreen> {
   void _evaluateAndAdvanceInTempoMode() {
     final note = _score.allNotes[_activeNoteIndex];
 
-    if (!note.isRest && !note.isEvaluated) {
-      if (_currentDetectedNote != null && _currentDetectedNote!.frequency > 50) {
-        final evaluated = NoteConverter.evaluateAgainstTarget(
-          _currentDetectedNote!.frequency,
-          note.midi,
-        );
-        note.isEvaluated = true;
-        note.evaluationStatus = evaluated.status;
-        note.detectedCents = evaluated.cents;
-
-        if (evaluated.status == PitchStatus.inTune) {
+    if (!note.isRest) {
+      if (_currentNotePitchSamples > 0) {
+        // If they played in tune for at least 35% of the note duration, award in-tune!
+        if ((_currentNoteInTuneSamples / _currentNotePitchSamples) >= 0.35) {
+          note.evaluationStatus = PitchStatus.inTune;
           _inTuneCount++;
-        } else if (evaluated.status == PitchStatus.sharp) {
+        } else if (note.detectedCents != null && note.detectedCents! > 0) {
+          note.evaluationStatus = PitchStatus.sharp;
           _sharpCount++;
         } else {
+          note.evaluationStatus = PitchStatus.flat;
           _flatCount++;
         }
+        note.isEvaluated = true;
       } else {
         note.isEvaluated = true;
         _missedCount++;
       }
     }
+
+    _currentNotePitchSamples = 0;
+    _currentNoteInTuneSamples = 0;
+    _currentNoteStartTime = DateTime.now();
 
     final maxTargetIndex = _isLoopActive
         ? math.min(_loopEndIndex, _score.allNotes.length - 1)
@@ -224,6 +240,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_activeNoteIndex < maxTargetIndex) {
       setState(() {
         _activeNoteIndex++;
+        _currentNoteStartTime = DateTime.now();
       });
       _playCurrentNoteTone();
       _startTempoTimer();
@@ -231,6 +248,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       // Loop back to start index
       setState(() {
         _activeNoteIndex = _loopStartIndex;
+        _currentNoteStartTime = DateTime.now();
         for (int i = _loopStartIndex; i <= maxTargetIndex; i++) {
           _score.allNotes[i].resetEvaluation();
         }
@@ -254,7 +272,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final targetNote = _score.allNotes[_activeNoteIndex];
 
     if (targetNote.isRest) {
-      _advanceToNextNote();
+      if (_mode == PracticeMode.waitForPitch) {
+        _advanceToNextNote();
+      }
       return;
     }
 
@@ -264,6 +284,41 @@ class _PracticeScreenState extends State<PracticeScreen> {
       detected.frequency,
       targetNote.midi,
     );
+
+    // Calculate Y on staff for trajectory
+    final targetY = ScoreCanvasPainter.getYForMidi(targetNote.midi);
+    final double pitchY = targetY - (evaluated.cents / 100.0) * (ScoreCanvasPainter.lineSpacing / 2.0);
+
+    // Calculate X along note duration
+    final double noteBaseX = 85.0 + _activeNoteIndex * ScoreCanvasPainter.noteSpacing;
+    final double noteDurationMs = (60000.0 / _tempoBpm) * targetNote.durationBeats;
+    final int elapsedMs = DateTime.now().difference(_currentNoteStartTime).inMilliseconds;
+    final double progress = (elapsedMs / math.max(80.0, noteDurationMs)).clamp(0.0, 0.95);
+    final double pitchX = noteBaseX + (progress * (ScoreCanvasPainter.noteSpacing - 14.0));
+
+    setState(() {
+      _pitchTrajectory.add(PitchTrajectoryPoint(
+        x: pitchX,
+        y: pitchY,
+        cents: evaluated.cents,
+        status: evaluated.status,
+        noteIndex: _activeNoteIndex,
+      ));
+      if (_pitchTrajectory.length > 250) {
+        _pitchTrajectory.removeAt(0);
+      }
+
+      // In tempoFollow mode, also actively reflect status on the target note in real-time!
+      if (_mode == PracticeMode.tempoFollow) {
+        targetNote.isEvaluated = true;
+        targetNote.evaluationStatus = evaluated.status;
+        targetNote.detectedCents = evaluated.cents;
+        _currentNotePitchSamples++;
+        if (evaluated.status == PitchStatus.inTune) {
+          _currentNoteInTuneSamples++;
+        }
+      }
+    });
 
     if (_mode == PracticeMode.waitForPitch) {
       if (evaluated.status == PitchStatus.inTune) {
@@ -289,6 +344,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   void _advanceToNextNote() {
     _inTuneHoldCounter = 0;
+    _currentNotePitchSamples = 0;
+    _currentNoteInTuneSamples = 0;
+    _currentNoteStartTime = DateTime.now();
+
     final maxTargetIndex = _isLoopActive
         ? math.min(_loopEndIndex, _score.allNotes.length - 1)
         : _score.allNotes.length - 1;
@@ -297,7 +356,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       setState(() {
         _activeNoteIndex++;
       });
-      if (_trackMode == CelloTrackMode.full) {
+      if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
         _playCurrentNoteTone();
       }
     } else if (_isLoopActive) {
@@ -307,7 +366,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
           _score.allNotes[i].resetEvaluation();
         }
       });
-      if (_trackMode == CelloTrackMode.full) {
+      if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
         _playCurrentNoteTone();
       }
     } else {
@@ -315,8 +374,29 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
   }
 
+  void _jumpToNote(int index) {
+    if (index < 0 || index >= _score.allNotes.length) return;
+    setState(() {
+      _activeNoteIndex = index;
+      _currentNoteStartTime = DateTime.now();
+      _inTuneHoldCounter = 0;
+      _currentNotePitchSamples = 0;
+      _currentNoteInTuneSamples = 0;
+    });
+
+    if (_isPlaying) {
+      if (_mode == PracticeMode.tempoFollow) {
+        _startTempoTimer();
+      }
+      _playCurrentNoteTone();
+    }
+  }
+
   void _finishPracticeSession() {
     _stopPractice();
+    setState(() {
+      _activeNoteIndex = 0;
+    });
     _showSummaryDialog();
   }
 
@@ -418,55 +498,29 @@ class _PracticeScreenState extends State<PracticeScreen> {
           // Track Mode (Accompaniment / Solo) Selector Popup
           PopupMenuButton<CelloTrackMode>(
             icon: Icon(
-              _trackMode == CelloTrackMode.full
-                  ? Icons.music_note
-                  : _trackMode == CelloTrackMode.metronomeOnly
-                      ? Icons.timer
-                      : Icons.volume_off,
-              color: _trackMode == CelloTrackMode.mute ? Colors.grey : const Color(0xFF6C5CE7),
+              _trackMode.icon,
+              color: _trackMode == CelloTrackMode.solo ? Colors.grey : const Color(0xFF6C5CE7),
               size: 20,
             ),
             tooltip: '伴奏/独奏模式切换',
             onSelected: (mode) {
               setState(() {
                 _trackMode = mode;
-                if (mode == CelloTrackMode.mute) {
+                if (mode == CelloTrackMode.solo) {
                   _toneService.stop();
                 }
               });
             },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: CelloTrackMode.full,
-                child: Row(
-                  children: [
-                    Icon(Icons.music_note, color: Color(0xFF6C5CE7), size: 18),
-                    SizedBox(width: 8),
-                    Text('琴声范奏 + 节拍律动'),
-                  ],
-                ),
+            itemBuilder: (context) => CelloTrackMode.values.map((mode) => PopupMenuItem(
+              value: mode,
+              child: Row(
+                children: [
+                  Icon(mode.icon, color: const Color(0xFF6C5CE7), size: 18),
+                  const SizedBox(width: 8),
+                  Text(mode.label),
+                ],
               ),
-              const PopupMenuItem(
-                value: CelloTrackMode.metronomeOnly,
-                child: Row(
-                  children: [
-                    Icon(Icons.timer, color: Color(0xFFE67E22), size: 18),
-                    SizedBox(width: 8),
-                    Text('纯节拍器伴奏 (独奏)'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: CelloTrackMode.mute,
-                child: Row(
-                  children: [
-                    Icon(Icons.volume_off, color: Colors.grey, size: 18),
-                    SizedBox(width: 8),
-                    Text('纯现场原声 (全静音)'),
-                  ],
-                ),
-              ),
-            ],
+            )).toList(),
           ),
           // Mode switch button
           Padding(
@@ -508,6 +562,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 score: _score,
                 activeNoteIndex: _activeNoteIndex,
                 currentDetectedNote: _currentDetectedNote,
+                pitchTrajectory: _pitchTrajectory,
+                onNoteTapped: _jumpToNote,
               ),
             ),
           ),
