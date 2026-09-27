@@ -47,3 +47,6 @@ android/.gradle/
 android/local.properties
 *.keystore
 *.jks
+
+.tmp.driveupload/
+

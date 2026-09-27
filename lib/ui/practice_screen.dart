@@ -142,22 +142,39 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_activeNoteIndex >= _score.allNotes.length) return;
     final currentNote = _score.allNotes[_activeNoteIndex];
 
+    // In wait-for-pitch mode: only play cello reference tone, NEVER play metronome click!
+    if (_mode == PracticeMode.waitForPitch) {
+      if (_trackMode == CelloTrackMode.full && !currentNote.isRest) {
+        final double durationSec = math.max(0.6, (60.0 / _tempoBpm) * currentNote.durationBeats);
+        _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
+      }
+      return;
+    }
+
+    // In tempoRun mode:
     final measure = _score.measures.firstWhere(
       (m) => m.number == currentNote.measureNumber,
       orElse: () => _score.measures.first,
     );
     final int beatsPerMeasure = measure.timeSignatureNumerator;
-    final int currentBeat = (currentNote.startBeat % beatsPerMeasure).floor() + 1;
-    final bool isDownbeat = currentBeat == 1;
+    final double beatInMeasure = currentNote.startBeat % beatsPerMeasure;
+    final double distToNearestBeat = (beatInMeasure - beatInMeasure.round()).abs();
+    final bool isOnBeat = distToNearestBeat < 0.08;
+    final int roundedBeat = beatInMeasure.round();
+    final bool isDownbeat = isOnBeat && (roundedBeat == 0 || roundedBeat == beatsPerMeasure);
 
     if (_trackMode == CelloTrackMode.full) {
       if (!currentNote.isRest) {
         final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
         _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
       }
-      _toneService.playClick(isDownbeat: isDownbeat);
+      if (isOnBeat) {
+        _toneService.playClick(isDownbeat: isDownbeat);
+      }
     } else if (_trackMode == CelloTrackMode.metronomeOnly) {
-      _toneService.playClick(isDownbeat: isDownbeat);
+      if (isOnBeat) {
+        _toneService.playClick(isDownbeat: isDownbeat);
+      }
     }
   }
 

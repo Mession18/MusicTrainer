@@ -63,6 +63,23 @@ class BowingSegment {
   });
 }
 
+/// A single note specification inside a bowing phrase demonstration.
+class BowingPhraseNote {
+  final double frequency;
+  final double durationSeconds;
+  final String noteName;
+  final double volume;
+  final double? secondFrequency; // For double stops
+
+  const BowingPhraseNote({
+    required this.frequency,
+    required this.durationSeconds,
+    required this.noteName,
+    this.volume = 0.85,
+    this.secondFrequency,
+  });
+}
+
 /// A specific bowing technique with mechanics, audio reference, and practice guidelines.
 class BowingTechnique {
   final String id;
@@ -79,6 +96,14 @@ class BowingTechnique {
   final double demoFrequency;
   final String demoString;
 
+  // Real classical excerpt demonstration properties
+  final String excerptTitle;
+  final String excerptWork;
+  final String excerptDescription;
+  final String excerptNotesDisplay;
+  final String articulationType; // 'legato', 'martele', 'spiccato', 'sautille', 'crossing', 'tremolo', 'doubleStop', 'detache'
+  final List<BowingPhraseNote> phraseNotes;
+
   const BowingTechnique({
     required this.id,
     required this.name,
@@ -93,6 +118,12 @@ class BowingTechnique {
     required this.commonPitfalls,
     required this.demoFrequency,
     required this.demoString,
+    required this.excerptTitle,
+    required this.excerptWork,
+    required this.excerptDescription,
+    required this.excerptNotesDisplay,
+    required this.articulationType,
+    required this.phraseNotes,
   });
 }
 
@@ -253,7 +284,7 @@ class CelloBowingPedagogy {
     ),
   ];
 
-  /// Comprehensive classical bowing techniques.
+  /// Comprehensive classical bowing techniques with real musical excerpts.
   static const List<BowingTechnique> techniques = [
     BowingTechnique(
       id: 'grand_detache',
@@ -276,6 +307,17 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 146.83, // D3
       demoString: 'II 弦 (D3)',
+      excerptTitle: '铃木大提琴第 1 册《快板主题分弓》',
+      excerptWork: '经典基础分弓教材',
+      excerptDescription: '下弓(⊓)由弓根饱满拉至弓尖，上弓(∨)柔顺推回弓根，展示实音饱满、换弓柔顺的分弓！',
+      excerptNotesDisplay: '[⊓] D3 → [∨] A3 → [⊓] F#3 → [∨] D3',
+      articulationType: 'detache',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.75, noteName: 'D3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.75, noteName: 'A3'),
+        BowingPhraseNote(frequency: 185.00, durationSeconds: 0.75, noteName: 'F#3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.90, noteName: 'D3'),
+      ],
     ),
     BowingTechnique(
       id: 'legato',
@@ -298,6 +340,17 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 220.00, // A3
       demoString: 'I 弦 (A3)',
+      excerptTitle: '圣桑《天鹅》主题经典连音小节',
+      excerptWork: '大提琴传世名作 · 连音歌唱圣经',
+      excerptDescription: '一弓到底包含 4 个连音符 (G3 ⌒ B3 ⌒ D4 ⌒ B3)，体会指间换音连贯如丝、无重新起奏接缝的歌唱美感！',
+      excerptNotesDisplay: 'G3 ⌒ B3 ⌒ D4 ⌒ B3 (一弓无缝歌唱)',
+      articulationType: 'legato',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 196.00, durationSeconds: 0.70, noteName: 'G3'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.70, noteName: 'B3'),
+        BowingPhraseNote(frequency: 293.66, durationSeconds: 1.05, noteName: 'D4'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.80, noteName: 'B3'),
+      ],
     ),
     BowingTechnique(
       id: 'martele',
@@ -320,6 +373,17 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 98.00, // G2
       demoString: 'III 弦 (G2)',
+      excerptTitle: '多尔茨霍尔练习曲 No.1 顿弓起奏',
+      excerptWork: '经典大提琴顿弓教程',
+      excerptDescription: '每个音符起奏瞬间弓毛紧咬琴弦 ("Bite")，随后瞬间释放并留出静音休止，断金碎玉！',
+      excerptNotesDisplay: 'D3 ▲ — F#3 ▲ — A3 ▲ — D3 ▲ (咬弦起奏·颗粒切分)',
+      articulationType: 'martele',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.35, noteName: 'D3'),
+        BowingPhraseNote(frequency: 185.00, durationSeconds: 0.35, noteName: 'F#3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.35, noteName: 'A3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.45, noteName: 'D3'),
+      ],
     ),
     BowingTechnique(
       id: 'spiccato',
@@ -342,6 +406,21 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 146.83, // D3
       demoString: 'II 弦 (D3)',
+      excerptTitle: '塞巴斯蒂安·李 Op.31 轻快弹跳弓',
+      excerptWork: '大提琴中级旋律练习曲',
+      excerptDescription: '在弓杆平衡点自然起落，8 颗十六分音符短促灵动，颗粒分明如雨滴雀跃！',
+      excerptNotesDisplay: 'D3·D3·A3·A3·F#3·F#3·D3·D3 (平衡点自然反弹)',
+      articulationType: 'spiccato',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.12, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.12, noteName: 'D3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.12, noteName: 'A3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.12, noteName: 'A3'),
+        BowingPhraseNote(frequency: 185.00, durationSeconds: 0.12, noteName: 'F#3'),
+        BowingPhraseNote(frequency: 185.00, durationSeconds: 0.12, noteName: 'F#3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.12, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.18, noteName: 'D3'),
+      ],
     ),
     BowingTechnique(
       id: 'string_crossing',
@@ -363,6 +442,19 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 65.41, // C2
       demoString: 'IV 弦 (C2)',
+      excerptTitle: '巴赫第 1 无伴奏大提琴组曲前奏曲开篇小节',
+      excerptWork: 'J.S. Bach (BWV 1007)',
+      excerptDescription: '跨越三根琴弦 (III弦G2 → II弦D3 → I弦B3/A3) 的圆弧运弓，大臂引导无痕弦面切换！',
+      excerptNotesDisplay: 'G2 (III) → D3 (II) → B3 (I) → A3 (I) → B3 (I) → D3 (II)',
+      articulationType: 'crossing',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 98.00, durationSeconds: 0.32, noteName: 'G2'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.32, noteName: 'D3'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.32, noteName: 'B3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.32, noteName: 'A3'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.32, noteName: 'B3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.38, noteName: 'D3'),
+      ],
     ),
     BowingTechnique(
       id: 'sautille',
@@ -384,6 +476,21 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 220.00, // A3
       demoString: 'I 弦 (A3)',
+      excerptTitle: '快速华彩飞跳小节 (Presto Sautillé)',
+      excerptWork: '高级炫技跳弓训练',
+      excerptDescription: '超高速度 (130+ BPM) 下手腕微幅抖动，弓杆由于惯性被动弹跳，密集飞驰！',
+      excerptNotesDisplay: 'A3 ·· B3 ·· C#4 ·· D4 ·· C#4 ·· B3 ·· A3 ·· G3',
+      articulationType: 'sautille',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.09, noteName: 'A3'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.09, noteName: 'B3'),
+        BowingPhraseNote(frequency: 277.18, durationSeconds: 0.09, noteName: 'C#4'),
+        BowingPhraseNote(frequency: 293.66, durationSeconds: 0.09, noteName: 'D4'),
+        BowingPhraseNote(frequency: 277.18, durationSeconds: 0.09, noteName: 'C#4'),
+        BowingPhraseNote(frequency: 246.94, durationSeconds: 0.09, noteName: 'B3'),
+        BowingPhraseNote(frequency: 220.00, durationSeconds: 0.09, noteName: 'A3'),
+        BowingPhraseNote(frequency: 196.00, durationSeconds: 0.12, noteName: 'G3'),
+      ],
     ),
     BowingTechnique(
       id: 'tremolo',
@@ -405,6 +512,29 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 146.83, // D3
       demoString: 'II 弦 (D3)',
+      excerptTitle: '戏剧性管弦乐碎弓华彩 (Dramatic Tremolo)',
+      excerptWork: '交响乐与歌剧高潮段落',
+      excerptDescription: '在弓尖 2cm 极小有效段超高速密集往复运弓，暗潮涌动，极具戏剧张力！',
+      excerptNotesDisplay: 'D3 ////////////////// (超高速往复密振)',
+      articulationType: 'tremolo',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.06, noteName: 'D3'),
+        BowingPhraseNote(frequency: 146.83, durationSeconds: 0.10, noteName: 'D3'),
+      ],
     ),
     BowingTechnique(
       id: 'double_stops_bowing',
@@ -425,6 +555,15 @@ class CelloBowingPedagogy {
       ],
       demoFrequency: 98.00, // G2
       demoString: 'III+II 弦 (G2+D3)',
+      excerptTitle: '巴赫无伴奏复调双音和弦 (Bach Double Stops)',
+      excerptWork: '复调多声部和弦发音',
+      excerptDescription: '弓毛同时搭在两根弦的公切面上，纯五度空弦共鸣与大三度和声交织，宽广宏厚！',
+      excerptNotesDisplay: '[G2 + D3 纯五度] → [D3 + F#3 大三度]',
+      articulationType: 'doubleStop',
+      phraseNotes: [
+        BowingPhraseNote(frequency: 98.00, secondFrequency: 146.83, durationSeconds: 1.6, noteName: 'G2+D3'),
+        BowingPhraseNote(frequency: 146.83, secondFrequency: 185.00, durationSeconds: 1.8, noteName: 'D3+F#3'),
+      ],
     ),
   ];
 

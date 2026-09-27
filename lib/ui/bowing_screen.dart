@@ -24,6 +24,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
 
   // Technique Filter State
   String _selectedCategory = '全部';
+  String? _currentlyPlayingTechId;
 
   @override
   void initState() {
@@ -52,28 +53,17 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
   }
 
   void _playTechniqueDemo(BowingTechnique tech) async {
-    double duration = 0.8;
-    double brightness = 0.6;
-    if (tech.id == 'martele') {
-      duration = 0.35;
-      brightness = 0.85;
-    } else if (tech.id == 'spiccato' || tech.id == 'sautille') {
-      duration = 0.22;
-      brightness = 0.7;
-    } else if (tech.id == 'tremolo') {
-      duration = 0.15;
-      brightness = 0.5;
-    } else if (tech.id == 'legato') {
-      duration = 1.4;
-      brightness = 0.55;
+    setState(() => _currentlyPlayingTechId = tech.id);
+    await _audioService.playBowingPhrase(tech);
+    if (mounted) {
+      // Keep playing indicator active for the full phrase duration
+      final totalSec = tech.phraseNotes.fold(0.0, (sum, n) => sum + n.durationSeconds);
+      Future.delayed(Duration(milliseconds: (totalSec * 1000).toInt() + 100), () {
+        if (mounted && _currentlyPlayingTechId == tech.id) {
+          setState(() => _currentlyPlayingTechId = null);
+        }
+      });
     }
-
-    await _audioService.playCustomTone(
-      frequency: tech.demoFrequency,
-      durationSeconds: duration,
-      brightness: brightness,
-      volume: 0.9,
-    );
   }
 
   @override
@@ -732,13 +722,16 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 ),
                 ElevatedButton.icon(
                   onPressed: () => _playTechniqueDemo(tech),
-                  icon: const Icon(Icons.play_arrow, size: 16),
-                  label: const Text('试听'),
+                  icon: Icon(
+                    _currentlyPlayingTechId == tech.id ? Icons.volume_up : Icons.play_arrow,
+                    size: 16,
+                  ),
+                  label: Text(_currentlyPlayingTechId == tech.id ? '示范播放中' : '小节试听'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6C5CE7),
+                    backgroundColor: _currentlyPlayingTechId == tech.id ? const Color(0xFFE67E22) : const Color(0xFF6C5CE7),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    textStyle: const TextStyle(fontSize: 12),
+                    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
@@ -749,6 +742,64 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             Text(
               tech.shortDesc,
               style: const TextStyle(fontSize: 13, height: 1.35, color: Colors.black87),
+            ),
+            const SizedBox(height: 10),
+
+            // Masterpiece Excerpt Box
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF6C5CE7).withAlpha(15),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF6C5CE7).withAlpha(45)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.library_music, size: 16, color: Color(0xFF6C5CE7)),
+                          const SizedBox(width: 6),
+                          Text(
+                            tech.excerptTitle,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF6C5CE7)),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF6C5CE7).withAlpha(30),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(tech.excerptWork, style: const TextStyle(fontSize: 10, color: Color(0xFF6C5CE7))),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.grey.withAlpha(50)),
+                    ),
+                    child: Text(
+                      '旋律音符: ${tech.excerptNotesDisplay}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF2C3E50)),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tech.excerptDescription,
+                    style: const TextStyle(fontSize: 11, color: Colors.black87, height: 1.35),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 10),
 

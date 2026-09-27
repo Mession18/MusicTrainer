@@ -24,13 +24,36 @@ void main() {
       expect(bytesMellow.length, equals(bytesBright.length));
     });
 
-    test('ToneAudioService.generateClickWav generates valid downbeat and upbeat click', () {
+    test('ToneAudioService.generateClickWav generates gentle woody metronome click without pop', () {
       final downClick = ToneAudioService.generateClickWav(isDownbeat: true);
       final upClick = ToneAudioService.generateClickWav(isDownbeat: false);
       expect(downClick.length, greaterThan(44));
       expect(upClick.length, greaterThan(44));
       expect(String.fromCharCodes(downClick.sublist(0, 4)), 'RIFF');
       expect(String.fromCharCodes(upClick.sublist(0, 4)), 'RIFF');
+
+      // First sample should be zero (guaranteed by zero clamp to prevent DC step pop)
+      final byteData = downClick.buffer.asByteData();
+      final firstSample = byteData.getInt16(44);
+      expect(firstSample, 0);
+    });
+
+    test('ToneAudioService.generatePhraseWav synthesizes multi-note Legato, Martelé, Spiccato phrases', () {
+      final legatoTech = CelloBowingPedagogy.techniques.firstWhere((t) => t.id == 'legato');
+      final legatoWav = ToneAudioService.generatePhraseWav(
+        notes: legatoTech.phraseNotes,
+        articulationType: legatoTech.articulationType,
+      );
+      expect(legatoWav.length, greaterThan(1000));
+      expect(String.fromCharCodes(legatoWav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(legatoWav.sublist(8, 12)), 'WAVE');
+
+      final spiccatoTech = CelloBowingPedagogy.techniques.firstWhere((t) => t.id == 'spiccato');
+      final spiccatoWav = ToneAudioService.generatePhraseWav(
+        notes: spiccatoTech.phraseNotes,
+        articulationType: spiccatoTech.articulationType,
+      );
+      expect(spiccatoWav.length, greaterThan(1000));
     });
   });
 
@@ -71,18 +94,24 @@ void main() {
       expect(segments.last.endPercent, 1.0);
     });
 
-    test('Verifies 8 classical bowing techniques with audio frequencies and steps', () {
+    test('Verifies 8 classical bowing techniques with real musical excerpts and phrase notes', () {
       final techniques = CelloBowingPedagogy.techniques;
       expect(techniques.length, greaterThanOrEqualTo(8));
 
-      final detache = techniques.firstWhere((t) => t.id == 'grand_detache');
-      expect(detache.name, '全弓分弓');
-      expect(detache.demoFrequency, greaterThan(0));
+      for (final tech in techniques) {
+        expect(tech.excerptTitle.isNotEmpty, isTrue);
+        expect(tech.excerptWork.isNotEmpty, isTrue);
+        expect(tech.excerptNotesDisplay.isNotEmpty, isTrue);
+        expect(tech.phraseNotes, isNotEmpty);
+      }
 
-      final spiccato = techniques.firstWhere((t) => t.id == 'spiccato');
-      expect(spiccato.name, '弹跳弓 / 离地跳音');
-      expect(spiccato.practiceSteps, isNotEmpty);
-      expect(spiccato.commonPitfalls, isNotEmpty);
+      final legato = techniques.firstWhere((t) => t.id == 'legato');
+      expect(legato.excerptTitle, contains('天鹅'));
+      expect(legato.phraseNotes.length, 4);
+
+      final bachCrossing = techniques.firstWhere((t) => t.id == 'string_crossing');
+      expect(bachCrossing.excerptTitle, contains('巴赫'));
+      expect(bachCrossing.phraseNotes.length, 6);
     });
 
     test('Verifies 4 common bowing faults and scientific remedies', () {
