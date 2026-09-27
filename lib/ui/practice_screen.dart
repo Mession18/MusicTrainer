@@ -59,6 +59,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
   int _currentNotePitchSamples = 0;
   int _currentNoteInTuneSamples = 0;
 
+  // Guard against microphone picking up phone speaker's own reference tone in wait-for-pitch mode
+  DateTime _ignoreMicUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   // Tempo and metronome
   double _tempoBpm = 60.0;
   Timer? _tempoTimer;
@@ -163,7 +166,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     // In wait-for-pitch mode: only play cello reference tone, NEVER play metronome click!
     if (_mode == PracticeMode.waitForPitch) {
       if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
-        final double durationSec = math.max(0.6, (60.0 / _tempoBpm) * currentNote.durationBeats);
+        final double durationSec = math.max(0.5, (60.0 / _tempoBpm) * currentNote.durationBeats);
+        // Guard microphone from hearing speaker reference tone
+        _ignoreMicUntil = DateTime.now().add(Duration(milliseconds: (durationSec * 1000).toInt() + 120));
         _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
       }
       return;
@@ -184,7 +189,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     // Play cello tone if full or melodyOnly
     if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
       final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
-      _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
+      // Allow fast 16th notes (e.g. Bach Prelude) to retain natural acoustic sustain & singing legato
+      final double soundDuration = math.max(0.38, durationSec * 1.35);
+      _toneService.playMidiNote(currentNote.midi, durationSeconds: soundDuration);
     }
 
     // Play metronome click if full or metronomeOnly
@@ -263,6 +270,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   void _onPitchDetected(NoteInfo? detected) {
     if (!mounted || !_isPlaying) return;
+
+    // In wait-for-pitch mode, ignore audio while phone speaker is playing reference prompt tone
+    if (_mode == PracticeMode.waitForPitch && DateTime.now().isBefore(_ignoreMicUntil)) {
+      return;
+    }
 
     setState(() {
       _currentDetectedNote = detected;
@@ -383,6 +395,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _currentNotePitchSamples = 0;
       _currentNoteInTuneSamples = 0;
     });
+
+    if (_mode == PracticeMode.waitForPitch) {
+      _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 650));
+    }
 
     if (_isPlaying) {
       if (_mode == PracticeMode.tempoFollow) {
@@ -877,6 +893,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   constraints: const BoxConstraints(),
                   onPressed: () {
+                    _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
                     _toneService.playMidiNote(target.midi, durationSeconds: 0.8);
                   },
                 ),

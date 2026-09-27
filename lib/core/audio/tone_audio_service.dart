@@ -17,12 +17,12 @@ class ToneAudioService {
     _initPlayer();
   }
 
-  // Dual-voice round-robin players for sustained cello notes
-  final AudioPlayer _tonePlayerA = AudioPlayer();
-  final AudioPlayer _tonePlayerB = AudioPlayer();
+  // 4-voice polyphonic round-robin low-latency pool for cello notes
+  static const int _numToneVoices = 4;
+  final List<AudioPlayer> _tonePlayers = List.generate(_numToneVoices, (_) => AudioPlayer());
   int _voiceIndex = 0;
 
-  // Dedicated player for metronome click
+  // Dedicated low-latency player for metronome click
   final AudioPlayer _clickPlayer = AudioPlayer();
 
   /// Global toggle for audio playback during practice
@@ -31,6 +31,16 @@ class ToneAudioService {
   /// Cache for synthesized WAV files on disk to guarantee zero-latency
   /// and 100% Android/iOS compatibility via DeviceFileSource
   final Map<String, File> _fileCache = {};
+
+  /// Soft saturation limiter (Tanh curve) guaranteeing rich, loud acoustic resonance
+  /// without ANY digital clipping, harsh corners, or DC pops.
+  static double _softSaturate(double x) {
+    if (x.isNaN || x.isInfinite) return 0.0;
+    if (x > 3.0) return 0.995;
+    if (x < -3.0) return -0.995;
+    final e2 = math.exp(2.0 * x);
+    return (e2 - 1.0) / (e2 + 1.0);
+  }
 
   void _initPlayer() async {
     try {
@@ -52,14 +62,12 @@ class ToneAudioService {
         ),
       ));
 
-      // 2. Dual players for Cello tone notes (round-robin prevents same-file Android dropouts)
-      await _tonePlayerA.setReleaseMode(ReleaseMode.stop);
-      await _tonePlayerA.setPlayerMode(PlayerMode.mediaPlayer);
-      await _tonePlayerA.setVolume(1.0);
-
-      await _tonePlayerB.setReleaseMode(ReleaseMode.stop);
-      await _tonePlayerB.setPlayerMode(PlayerMode.mediaPlayer);
-      await _tonePlayerB.setVolume(1.0);
+      // 2. 4-voice low-latency SoundPool players for Cello tone notes
+      for (final player in _tonePlayers) {
+        await player.setReleaseMode(ReleaseMode.stop);
+        await player.setPlayerMode(PlayerMode.lowLatency);
+        await player.setVolume(1.0);
+      }
 
       // 3. Separate Low-latency player for Metronome ticks
       await _clickPlayer.setReleaseMode(ReleaseMode.stop);
@@ -71,7 +79,9 @@ class ToneAudioService {
   }
 
   AudioPlayer _getNextTonePlayer() {
-    return (_voiceIndex++ % 2 == 0) ? _tonePlayerA : _tonePlayerB;
+    final player = _tonePlayers[_voiceIndex % _numToneVoices];
+    _voiceIndex++;
+    return player;
   }
 
   Future<File> _getOrCreateWavFile(String key, Uint8List Function() generator) async {
@@ -137,17 +147,17 @@ class ToneAudioService {
     byteData.setUint32(40, dataSize, Endian.little);
 
     // Smooth Hann attack & release to completely prevent DC transient pop
-    final double attackDuration = math.min(0.045, durationSeconds * 0.18);
-    final double releaseDuration = math.min(0.08, durationSeconds * 0.25);
+    final double attackDuration = math.min(0.025, durationSeconds * 0.12);
+    final double releaseDuration = math.min(0.060, durationSeconds * 0.20);
     final int attackSamples = math.max(1, (sampleRate * attackDuration).round());
     final int releaseSamples = math.max(1, (sampleRate * releaseDuration).round());
     final int releaseStart = numSamples - releaseSamples;
 
     final double b = brightness.clamp(0.05, 1.2);
-    final double w2 = 0.30 + 0.35 * b;
-    final double w3 = 0.15 + 0.30 * b;
-    final double w4 = 0.05 + 0.25 * b;
-    final double w5 = 0.02 + 0.15 * b;
+    final double w2 = 0.35 + 0.35 * b;
+    final double w3 = 0.18 + 0.30 * b;
+    final double w4 = 0.08 + 0.22 * b;
+    final double w5 = 0.03 + 0.12 * b;
     final double totalNorm = 1.0 + w2 + w3 + w4 + w5;
 
     for (int i = 0; i < numSamples; i++) {
@@ -167,7 +177,7 @@ class ToneAudioService {
         env = 0.5 * (1.0 + math.cos(math.pi * relIdx / releaseSamples));
       } else {
         final progress = (i - attackSamples) / math.max(1, (releaseStart - attackSamples));
-        env = 1.0 - 0.10 * progress;
+        env = 1.0 - 0.08 * progress;
       }
 
       // Cello acoustic harmonic overtone profile
@@ -178,7 +188,8 @@ class ToneAudioService {
       final double s5 = w5 * math.sin(10 * math.pi * frequency * t);
       final double wave = (s1 + s2 + s3 + s4 + s5) / totalNorm * env * volume;
 
-      final int sampleInt16 = (wave.clamp(-1.0, 1.0) * 32767).round();
+      final double saturated = _softSaturate(wave * 1.08);
+      final int sampleInt16 = (saturated * 32760).round();
       byteData.setInt16(44 + i * 2, sampleInt16, Endian.little);
     }
 
@@ -356,7 +367,8 @@ class ToneAudioService {
         final double s2 = 0.50 * math.sin(2 * phase);
         final double s3 = 0.28 * math.sin(3 * phase);
         final double s4 = 0.12 * math.sin(4 * phase);
-        buffer[i] = (s1 + s2 + s3 + s4) / 1.90 * env * 0.82;
+        final double raw = (s1 + s2 + s3 + s4) / 1.90 * env * 0.95;
+        buffer[i] = _softSaturate(raw);
       }
     } else if (articulationType == 'martele') {
       // ==========================================
@@ -386,7 +398,8 @@ class ToneAudioService {
           final double s1 = math.sin(2 * math.pi * note.frequency * t);
           final double s2 = 0.65 * math.sin(4 * math.pi * note.frequency * t); // crisp bite overtone
           final double s3 = 0.35 * math.sin(6 * math.pi * note.frequency * t);
-          buffer[currentSampleOffset + i] = (s1 + s2 + s3) / 2.0 * env * 0.85;
+          final double raw = (s1 + s2 + s3) / 2.0 * env * 0.92;
+          buffer[currentSampleOffset + i] = _softSaturate(raw);
         }
         currentSampleOffset += playSamples + restSamples;
       }
@@ -410,20 +423,21 @@ class ToneAudioService {
           final double s1 = math.sin(2 * math.pi * note.frequency * t);
           final double s2 = 0.45 * math.sin(4 * math.pi * note.frequency * t);
           final double s3 = 0.20 * math.sin(6 * math.pi * note.frequency * t);
-          buffer[currentSampleOffset + i] = (s1 + s2 + s3) / 1.65 * env * 0.80;
+          final double raw = (s1 + s2 + s3) / 1.65 * env * 0.90;
+          buffer[currentSampleOffset + i] = _softSaturate(raw);
         }
         currentSampleOffset += bounceSamples + airSamples;
       }
     } else if (articulationType == 'doubleStop') {
       // ==========================================
-      // DOUBLE STOPS (巴赫双音和声：严格平滑淡入淡出，彻底消除炸音)
+      // DOUBLE STOPS (巴赫双音和声：严格平滑淡入淡出，软饱和限制器保障丰满音量且不炸音)
       // ==========================================
       int currentSampleOffset = 0;
       for (final note in notes) {
         final int noteSamples = (sampleRate * note.durationSeconds).round();
         final double freq1 = note.frequency;
         final double freq2 = note.secondFrequency ?? note.frequency;
-        final int fadeSamples = (sampleRate * 0.08).round();
+        final int fadeSamples = (sampleRate * 0.05).round();
 
         for (int i = 0; i < noteSamples && (currentSampleOffset + i) < numSamples; i++) {
           final double t = i / sampleRate;
@@ -438,21 +452,23 @@ class ToneAudioService {
 
           final double tone1 = (math.sin(2 * math.pi * freq1 * t) + 0.45 * math.sin(4 * math.pi * freq1 * t)) / 1.45;
           final double tone2 = (math.sin(2 * math.pi * freq2 * t) + 0.45 * math.sin(4 * math.pi * freq2 * t)) / 1.45;
-          buffer[currentSampleOffset + i] = (tone1 * 0.5 + tone2 * 0.5) * env * 0.82;
+          // Full acoustic presence: each string at 0.72 amplitude!
+          final double mixed = (tone1 * 0.72 + tone2 * 0.72) * env;
+          buffer[currentSampleOffset + i] = _softSaturate(mixed);
         }
         currentSampleOffset += noteSamples + 100; // 100 sample silence separator
       }
     } else if (articulationType == 'tremolo') {
       // ==========================================
-      // TREMOLO (真实管弦乐弓尖超快速往复运弓，非机械正弦揉弦)
+      // TREMOLO (真实管弦乐弓尖超快速往复运弓，音量饱满有力且颗粒分明)
       // ==========================================
       int currentSampleOffset = 0;
       for (int stroke = 0; stroke < notes.length; stroke++) {
         final note = notes[stroke];
         final int strokeSamples = (sampleRate * note.durationSeconds).round();
-        final int strokeFade = (sampleRate * 0.010).round();
+        final int strokeFade = (sampleRate * 0.006).round();
         final bool isDownStroke = stroke % 2 == 0;
-        final double dynamicFactor = 0.70 + 0.30 * (stroke / notes.length);
+        final double dynamicFactor = 0.88 + 0.12 * (stroke / notes.length);
 
         for (int i = 0; i < strokeSamples && (currentSampleOffset + i) < numSamples; i++) {
           final double t = i / sampleRate;
@@ -464,11 +480,12 @@ class ToneAudioService {
             env *= 0.5 * (1.0 - math.cos(math.pi * relIdx / strokeFade));
           }
 
-          final double strokeAccent = isDownStroke ? 1.05 : 0.95;
+          final double strokeAccent = isDownStroke ? 1.06 : 0.95;
           final double s1 = math.sin(2 * math.pi * note.frequency * t);
-          final double s2 = 0.45 * math.sin(4 * math.pi * note.frequency * t);
-          final double s3 = 0.20 * math.sin(6 * math.pi * note.frequency * t);
-          buffer[currentSampleOffset + i] = (s1 + s2 + s3) / 1.65 * env * strokeAccent * 0.80;
+          final double s2 = 0.48 * math.sin(4 * math.pi * note.frequency * t);
+          final double s3 = 0.22 * math.sin(6 * math.pi * note.frequency * t);
+          final double rawStroke = (s1 + s2 + s3) / 1.70 * env * strokeAccent;
+          buffer[currentSampleOffset + i] = _softSaturate(rawStroke * 1.05);
         }
         currentSampleOffset += strokeSamples;
       }
@@ -480,8 +497,8 @@ class ToneAudioService {
       for (final note in notes) {
         final int noteSamples = (sampleRate * note.durationSeconds).round();
         final double freq = note.frequency;
-        final int attSamples = math.max(1, (sampleRate * math.min(0.045, note.durationSeconds * 0.15)).round());
-        final int relSamples = math.max(1, (sampleRate * math.min(0.055, note.durationSeconds * 0.20)).round());
+        final int attSamples = math.max(1, (sampleRate * math.min(0.035, note.durationSeconds * 0.12)).round());
+        final int relSamples = math.max(1, (sampleRate * math.min(0.050, note.durationSeconds * 0.18)).round());
         final int relStart = noteSamples - relSamples;
 
         for (int i = 0; i < noteSamples && (currentSampleOffset + i) < numSamples; i++) {
@@ -498,7 +515,8 @@ class ToneAudioService {
           final double s1 = math.sin(2 * math.pi * freq * t);
           final double s2 = 0.50 * math.sin(4 * math.pi * freq * t);
           final double s3 = 0.25 * math.sin(6 * math.pi * freq * t);
-          buffer[currentSampleOffset + i] = (s1 + s2 + s3) / 1.75 * env * 0.82;
+          final double raw = (s1 + s2 + s3) / 1.75 * env * 0.92;
+          buffer[currentSampleOffset + i] = _softSaturate(raw);
         }
         currentSampleOffset += noteSamples;
       }
@@ -510,32 +528,35 @@ class ToneAudioService {
         byteData.setInt16(44 + i * 2, 0, Endian.little);
         continue;
       }
-      final int sampleInt16 = (buffer[i].clamp(-1.0, 1.0) * 32767).round();
+      final double clamped = buffer[i].clamp(-0.999, 0.999);
+      final int sampleInt16 = (clamped * 32760).round();
       byteData.setInt16(44 + i * 2, sampleInt16, Endian.little);
     }
 
     return byteData.buffer.asUint8List();
   }
 
-  /// Plays a musical note by its MIDI number with round-robin dual players.
-  /// Seamlessly handles identical consecutive notes (e.g. D3 -> D3) without dropouts.
+  /// Plays a musical note by its MIDI number with 4-voice polyphonic round-robin low-latency players.
+  /// Seamlessly handles fast 16th notes (e.g. Bach Prelude) with natural acoustic sustain.
   Future<void> playMidiNote(
     int midi, {
     double durationSeconds = 0.6,
-    double volume = 0.85,
+    double volume = 0.90,
   }) async {
     if (!isAudioEnabled) return;
     if (midi <= 0) return;
 
     try {
       final double freq = NoteConverter.midiToFrequency(midi);
-      final int durationKey = (durationSeconds * 10).round();
+      // Ensure at least 0.38s of acoustic body & string resonance so fast 16th notes never sound cut off
+      final double actualDuration = math.max(0.38, durationSeconds);
+      final int durationKey = (actualDuration * 10).round();
       final String key = 'cello_tone_${midi}_$durationKey';
 
       final file = await _getOrCreateWavFile(key, () {
         return generateToneWav(
           frequency: freq,
-          durationSeconds: durationSeconds,
+          durationSeconds: actualDuration,
           volume: volume,
         );
       });
@@ -552,7 +573,7 @@ class ToneAudioService {
   Future<void> playCustomTone({
     required double frequency,
     double durationSeconds = 0.8,
-    double volume = 0.85,
+    double volume = 0.90,
     double brightness = 0.6,
   }) async {
     if (!isAudioEnabled) return;
@@ -591,7 +612,7 @@ class ToneAudioService {
       });
 
       final player = _getNextTonePlayer();
-      await player.play(DeviceFileSource(file.path), volume: 0.90);
+      await player.play(DeviceFileSource(file.path), volume: 0.92);
     } catch (_) {}
   }
 
@@ -611,15 +632,17 @@ class ToneAudioService {
   /// Stop current playback on all channels
   Future<void> stop() async {
     try {
-      await _tonePlayerA.stop();
-      await _tonePlayerB.stop();
+      for (final player in _tonePlayers) {
+        await player.stop();
+      }
       await _clickPlayer.stop();
     } catch (_) {}
   }
 
   void dispose() {
-    _tonePlayerA.dispose();
-    _tonePlayerB.dispose();
+    for (final player in _tonePlayers) {
+      player.dispose();
+    }
     _clickPlayer.dispose();
   }
 }

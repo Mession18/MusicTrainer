@@ -24,6 +24,7 @@ class _PositionScreenState extends State<PositionScreen> {
   bool _isPlaying = true;
   bool _autoPlayReference = true;
   bool _showHandFrame = true;
+  DateTime _ignoreMicUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   PositionExerciseGroup get _currentGroup =>
       CelloPositionExercises.allGroups[_selectedGroupIndex];
@@ -41,6 +42,7 @@ class _PositionScreenState extends State<PositionScreen> {
     if (mounted && ok) {
       _pitchSub = _audioService.pitchStream.listen(_onPitch);
       if (_autoPlayReference) {
+        _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
         ToneAudioService().playMidiNote(_currentItem.midi, durationSeconds: 0.8);
       }
     }
@@ -64,6 +66,7 @@ class _PositionScreenState extends State<PositionScreen> {
         });
         _pitchSub = _audioService.pitchStream.listen(_onPitch);
         if (_autoPlayReference) {
+          _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
           ToneAudioService().playMidiNote(_currentItem.midi, durationSeconds: 0.8);
         }
       }
@@ -77,12 +80,14 @@ class _PositionScreenState extends State<PositionScreen> {
       _inTuneConsecutiveFrames = 0;
     });
     if (_autoPlayReference) {
+      _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
       ToneAudioService().playMidiNote(_currentItem.midi, durationSeconds: 0.8);
     }
   }
 
   void _onPitch(NoteInfo? note) {
     if (!mounted || !_isPlaying) return;
+    if (DateTime.now().isBefore(_ignoreMicUntil)) return;
     setState(() => _detectedNote = note);
 
     if (note == null || note.frequency < 50) return;
@@ -314,6 +319,7 @@ class _PositionScreenState extends State<PositionScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   constraints: const BoxConstraints(),
                   onPressed: () {
+                    _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
                     ToneAudioService().playMidiNote(item.midi, durationSeconds: 0.8);
                   },
                 ),
