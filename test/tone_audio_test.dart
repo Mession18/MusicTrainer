@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cello_practice/core/audio/tone_audio_service.dart';
 import 'package:cello_practice/core/cello/bowing_techniques.dart';
+import 'package:cello_practice/core/score/sample_scores.dart';
 
 void main() {
   group('ToneAudioService & Sound Synthesis Tests', () {
@@ -54,6 +55,23 @@ void main() {
         articulationType: spiccatoTech.articulationType,
       );
       expect(spiccatoWav.length, greaterThan(1000));
+    });
+
+    test('ToneAudioService.generateScoreWav renders entire musical score into continuous flawless WAV', () {
+      final scoreWav = ToneAudioService.generateScoreWav(
+        score: SampleScores.twinkleLittleStar,
+        tempoBpm: 120.0,
+      );
+      expect(scoreWav.length, greaterThan(10000));
+      expect(String.fromCharCodes(scoreWav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(scoreWav.sublist(8, 12)), 'WAVE');
+
+      // Verify the last 100 samples are zero padding for pop elimination
+      final byteData = scoreWav.buffer.asByteData();
+      final totalSamples = (scoreWav.length - 44) ~/ 2;
+      for (int i = totalSamples - 100; i < totalSamples; i++) {
+        expect(byteData.getInt16(44 + i * 2), 0);
+      }
     });
   });
 

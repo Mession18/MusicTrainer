@@ -12,15 +12,47 @@ import 'practice_report_dialog.dart';
 import 'sheet_music_painter.dart';
 
 enum PracticeMode {
-  waitForPitch, // Wait until the player plays the correct in-tune note
-  tempoFollow,   // Strict metronome tempo follow
+  demo(
+    label: '名家示范',
+    subtitle: '整曲范奏 · 听赏读谱',
+    icon: Icons.headphones,
+    badgeText: '🎧 范奏听赏中 · 麦克风已自动休眠防干扰',
+    badgeColor: Color(0xFF6C5CE7),
+  ),
+  tempoFollow(
+    label: '节拍实练',
+    subtitle: '木质打点 · 实琴走线评测',
+    icon: Icons.timer,
+    badgeText: '● 麦克风高精度拾音中 · 音高走线与评测',
+    badgeColor: Color(0xFF2ECC71),
+  ),
+  waitForPitch(
+    label: '等音演练',
+    subtitle: '逐音等候 · 试听防窜音',
+    icon: Icons.music_note,
+    badgeText: '● 等音识谱中 · 请拉响对应音符 (点击🔊试听)',
+    badgeColor: Color(0xFF00CEC9),
+  );
+
+  final String label;
+  final String subtitle;
+  final IconData icon;
+  final String badgeText;
+  final Color badgeColor;
+  const PracticeMode({
+    required this.label,
+    required this.subtitle,
+    required this.icon,
+    required this.badgeText,
+    required this.badgeColor,
+  });
 }
 
 enum CelloTrackMode {
-  full(label: '琴声+节拍', icon: Icons.volume_up),
-  melodyOnly(label: '纯琴声跟练', icon: Icons.music_note),
-  metronomeOnly(label: '纯节拍器', icon: Icons.timer),
-  solo(label: '原声监听', icon: Icons.mic);
+  metronomeOnly(label: '纯节拍器 (防窜音)', icon: Icons.timer),
+  solo(label: '静音实练 (纯看谱)', icon: Icons.volume_off),
+  melodyOnly(label: '耳机跟练 (纯琴声)', icon: Icons.headphones),
+  full(label: '琴声+节拍 (耳机模式)', icon: Icons.volume_up);
 
   final String label;
   final IconData icon;
@@ -44,9 +76,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
   final AudioRecorderService _audioService = AudioRecorderService();
   final ToneAudioService _toneService = ToneAudioService();
   StreamSubscription<NoteInfo?>? _pitchSubscription;
+  StreamSubscription<Duration>? _scorePositionSub;
+  StreamSubscription<void>? _scoreCompleteSub;
 
-  PracticeMode _mode = PracticeMode.waitForPitch;
-  CelloTrackMode _trackMode = CelloTrackMode.full;
+  PracticeMode _mode = PracticeMode.tempoFollow;
+  CelloTrackMode _trackMode = CelloTrackMode.metronomeOnly;
   bool _showHandFrame = true;
   DateTime? _sessionStartTime;
   bool _isPlaying = false;
@@ -65,7 +99,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   // Tempo and metronome
   double _tempoBpm = 60.0;
   Timer? _tempoTimer;
-  int _inTuneHoldCounter = 0; // For wait-for-pitch stability
+  int _inTuneHoldCounter = 0;
 
   // A-B Looper & Slow-Down Practice
   bool _isLoopActive = false;
@@ -86,11 +120,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _score = widget.initialScore;
     _tempoBpm = _score.tempoBpm;
     _loopEndIndex = math.min(8, _score.allNotes.length - 1);
+    _toneService.preloadScoreNotes(_score);
     _resetPractice();
   }
 
   void _resetPractice() {
-    _toneService.stop();
+    _stopPractice();
     setState(() {
       _activeNoteIndex = 0;
       _score.resetAllEvaluations();
@@ -103,6 +138,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _currentNotePitchSamples = 0;
       _currentNoteInTuneSamples = 0;
       _currentNoteStartTime = DateTime.now();
+      _currentDetectedNote = null;
     });
   }
 
@@ -115,6 +151,64 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Future<void> _startPractice() async {
+    _sessionStartTime ??= DateTime.now();
+    _currentNoteStartTime = DateTime.now();
+    _currentNotePitchSamples = 0;
+    _currentNoteInTuneSamples = 0;
+
+    if (_mode == PracticeMode.demo) {
+      // ==========================================
+      // MODE 1: 名家示范 (DEMO)
+      // Microphone is completely OFF to eliminate any speaker bleed or false grading!
+      // ==========================================
+      _audioService.stop();
+      _pitchSubscription?.cancel();
+      _pitchSubscription = null;
+      setState(() {
+        _isPlaying = true;
+        _currentDetectedNote = null;
+        _pitchTrajectory.clear();
+      });
+
+      final currentNote = (_activeNoteIndex < _score.allNotes.length)
+          ? _score.allNotes[_activeNoteIndex]
+          : _score.allNotes.first;
+      final startPositionMs = ((60000.0 / _tempoBpm) * currentNote.startBeat).toInt();
+
+      await _toneService.playScore(_score, tempoBpm: _tempoBpm, startPositionMs: startPositionMs);
+
+      _scorePositionSub?.cancel();
+      _scorePositionSub = _toneService.onScorePositionChanged.listen((pos) {
+        if (!mounted || !_isPlaying || _mode != PracticeMode.demo) return;
+        final currentSec = pos.inMilliseconds / 1000.0;
+        final currentBeat = currentSec * (_tempoBpm / 60.0);
+
+        for (int i = 0; i < _score.allNotes.length; i++) {
+          final n = _score.allNotes[i];
+          if (currentBeat >= n.startBeat && currentBeat < n.startBeat + n.durationBeats) {
+            if (_activeNoteIndex != i) {
+              setState(() {
+                _activeNoteIndex = i;
+              });
+            }
+            break;
+          }
+        }
+      });
+
+      _scoreCompleteSub?.cancel();
+      _scoreCompleteSub = _toneService.onScorePlayerComplete.listen((_) {
+        if (!mounted || !_isPlaying) return;
+        _finishPracticeSession();
+      });
+
+      return;
+    }
+
+    // ==========================================
+    // MODE 2 & 3: 节拍实练 (Practice) 或 等音演练 (Wait-for-Pitch)
+    // Microphone is ON for high-precision real cello acoustic analysis
+    // ==========================================
     final ok = await _audioService.start();
     if (!ok) {
       if (mounted) {
@@ -125,24 +219,18 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
 
-    _sessionStartTime ??= DateTime.now();
-    _currentNoteStartTime = DateTime.now();
-    _currentNotePitchSamples = 0;
-    _currentNoteInTuneSamples = 0;
-
     setState(() {
       _isPlaying = true;
     });
 
+    _pitchSubscription?.cancel();
     _pitchSubscription = _audioService.pitchStream.listen(_onPitchDetected);
 
     if (_mode == PracticeMode.tempoFollow) {
       _playCurrentNoteTone();
       _startTempoTimer();
-    } else if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
-      // In Wait-for-pitch mode, immediately play the first target note as guide!
-      _playCurrentNoteTone();
     }
+    // In waitForPitch mode, app stays quiet and waits for student to play!
   }
 
   void _stopPractice() {
@@ -150,6 +238,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _tempoTimer = null;
     _pitchSubscription?.cancel();
     _pitchSubscription = null;
+    _scorePositionSub?.cancel();
+    _scorePositionSub = null;
+    _scoreCompleteSub?.cancel();
+    _scoreCompleteSub = null;
+
     _audioService.stop();
     _toneService.stop();
 
@@ -163,18 +256,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_activeNoteIndex >= _score.allNotes.length) return;
     final currentNote = _score.allNotes[_activeNoteIndex];
 
-    // In wait-for-pitch mode: only play cello reference tone, NEVER play metronome click!
-    if (_mode == PracticeMode.waitForPitch) {
-      if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
-        final double durationSec = math.max(0.5, (60.0 / _tempoBpm) * currentNote.durationBeats);
-        // Guard microphone from hearing speaker reference tone
-        _ignoreMicUntil = DateTime.now().add(Duration(milliseconds: (durationSec * 1000).toInt() + 120));
-        _toneService.playMidiNote(currentNote.midi, durationSeconds: durationSec);
-      }
-      return;
-    }
+    // In demo mode: audio is handled continuously by _toneService.playScore
+    if (_mode == PracticeMode.demo) return;
 
-    // In tempoRun mode:
+    // In wait-for-pitch mode: default is silent!
+    if (_mode == PracticeMode.waitForPitch) return;
+
+    // In tempoFollow mode:
     final measure = _score.measures.firstWhere(
       (m) => m.number == currentNote.measureNumber,
       orElse: () => _score.measures.first,
@@ -186,17 +274,16 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final int roundedBeat = beatInMeasure.round();
     final bool isDownbeat = isOnBeat && (roundedBeat == 0 || roundedBeat == beatsPerMeasure);
 
-    // Play cello tone if full or melodyOnly
-    if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) && !currentNote.isRest) {
-      final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
-      // Allow fast 16th notes (e.g. Bach Prelude) to retain natural acoustic sustain & singing legato
-      final double soundDuration = math.max(0.38, durationSec * 1.35);
-      _toneService.playMidiNote(currentNote.midi, durationSeconds: soundDuration);
+    // 1. Play metronome click if metronomeOnly or full
+    if ((_trackMode == CelloTrackMode.metronomeOnly || _trackMode == CelloTrackMode.full) && isOnBeat) {
+      _toneService.playClick(isDownbeat: isDownbeat);
     }
 
-    // Play metronome click if full or metronomeOnly
-    if ((_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.metronomeOnly) && isOnBeat) {
-      _toneService.playClick(isDownbeat: isDownbeat);
+    // 2. Play cello tone only if explicitly requested (melodyOnly or full)
+    if ((_trackMode == CelloTrackMode.melodyOnly || _trackMode == CelloTrackMode.full) && !currentNote.isRest) {
+      final double durationSec = (60.0 / _tempoBpm) * currentNote.durationBeats;
+      final double soundDuration = math.max(0.38, durationSec * 1.25);
+      _toneService.playMidiNote(currentNote.midi, durationSeconds: soundDuration);
     }
   }
 
@@ -218,7 +305,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
     if (!note.isRest) {
       if (_currentNotePitchSamples > 0) {
-        // If they played in tune for at least 35% of the note duration, award in-tune!
         if ((_currentNoteInTuneSamples / _currentNotePitchSamples) >= 0.35) {
           note.evaluationStatus = PitchStatus.inTune;
           _inTuneCount++;
@@ -252,7 +338,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _playCurrentNoteTone();
       _startTempoTimer();
     } else if (_isLoopActive) {
-      // Loop back to start index
       setState(() {
         _activeNoteIndex = _loopStartIndex;
         _currentNoteStartTime = DateTime.now();
@@ -269,10 +354,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   void _onPitchDetected(NoteInfo? detected) {
-    if (!mounted || !_isPlaying) return;
+    if (!mounted || !_isPlaying || _mode == PracticeMode.demo) return;
 
-    // In wait-for-pitch mode, ignore audio while phone speaker is playing reference prompt tone
-    if (_mode == PracticeMode.waitForPitch && DateTime.now().isBefore(_ignoreMicUntil)) {
+    // Guard microphone from hearing speaker reference tone
+    if (DateTime.now().isBefore(_ignoreMicUntil)) {
       return;
     }
 
@@ -320,7 +405,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _pitchTrajectory.removeAt(0);
       }
 
-      // In tempoFollow mode, also actively reflect status on the target note in real-time!
+      // In tempoFollow mode, reflect status on the target note in real-time
       if (_mode == PracticeMode.tempoFollow) {
         targetNote.isEvaluated = true;
         targetNote.evaluationStatus = evaluated.status;
@@ -368,9 +453,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
       setState(() {
         _activeNoteIndex++;
       });
-      if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
-        _playCurrentNoteTone();
-      }
     } else if (_isLoopActive) {
       setState(() {
         _activeNoteIndex = _loopStartIndex;
@@ -378,14 +460,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
           _score.allNotes[i].resetEvaluation();
         }
       });
-      if (_trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly) {
-        _playCurrentNoteTone();
-      }
     } else {
       _finishPracticeSession();
     }
   }
 
+  /// Jumps active note index when a user taps a note on the sheet music.
+  /// If currently practicing, seamlessly continues from the tapped note!
   void _jumpToNote(int index) {
     if (index < 0 || index >= _score.allNotes.length) return;
     setState(() {
@@ -401,19 +482,66 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
 
     if (_isPlaying) {
-      if (_mode == PracticeMode.tempoFollow) {
+      if (_mode == PracticeMode.demo) {
+        final targetMs = ((60000.0 / _tempoBpm) * _score.allNotes[index].startBeat).toInt();
+        _toneService.seekScore(Duration(milliseconds: targetMs));
+      } else if (_mode == PracticeMode.tempoFollow) {
         _startTempoTimer();
+        _playCurrentNoteTone();
       }
-      _playCurrentNoteTone();
     }
   }
 
   void _finishPracticeSession() {
     _stopPractice();
     setState(() {
-      _activeNoteIndex = 0;
+      _activeNoteIndex = 0; // Return sheet music to start!
     });
-    _showSummaryDialog();
+
+    if (_mode == PracticeMode.demo) {
+      _showDemoCompleteDialog();
+    } else {
+      _showSummaryDialog();
+    }
+  }
+
+  void _showDemoCompleteDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle, color: Color(0xFF6C5CE7), size: 28),
+            SizedBox(width: 8),
+            Text('范奏试听完毕'),
+          ],
+        ),
+        content: Text(
+          '【${_score.title}】示范已完整播放，乐谱已自动回到起点。\n\n您现在可以切换到【节拍实练】或【等音演练】拿起大提琴亲自操练！',
+          style: const TextStyle(fontSize: 14, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('留在此页'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              setState(() {
+                _mode = PracticeMode.tempoFollow;
+                _trackMode = CelloTrackMode.metronomeOnly;
+                _resetPractice();
+              });
+              _startPractice();
+            },
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('开始节拍实练'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showSummaryDialog() {
@@ -511,64 +639,51 @@ class _PracticeScreenState extends State<PracticeScreen> {
               });
             },
           ),
-          // Track Mode (Accompaniment / Solo) Selector Popup
-          PopupMenuButton<CelloTrackMode>(
-            icon: Icon(
-              _trackMode.icon,
-              color: _trackMode == CelloTrackMode.solo ? Colors.grey : const Color(0xFF6C5CE7),
-              size: 20,
-            ),
-            tooltip: '伴奏/独奏模式切换',
-            onSelected: (mode) {
-              setState(() {
-                _trackMode = mode;
-                if (mode == CelloTrackMode.solo) {
-                  _toneService.stop();
-                }
-              });
-            },
-            itemBuilder: (context) => CelloTrackMode.values.map((mode) => PopupMenuItem(
-              value: mode,
-              child: Row(
-                children: [
-                  Icon(mode.icon, color: const Color(0xFF6C5CE7), size: 18),
-                  const SizedBox(width: 8),
-                  Text(mode.label),
-                ],
+          // Track Mode Popup (for TempoFollow mode)
+          if (_mode == PracticeMode.tempoFollow)
+            PopupMenuButton<CelloTrackMode>(
+              icon: Icon(
+                _trackMode.icon,
+                color: const Color(0xFF2ECC71),
+                size: 20,
               ),
-            )).toList(),
-          ),
-          // Mode switch button
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(_mode == PracticeMode.waitForPitch ? '等音' : '节拍'),
-              selected: true,
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) {
-                if (_isPlaying) _stopPractice();
+              tooltip: '伴音输出: ${_trackMode.label}',
+              onSelected: (mode) {
                 setState(() {
-                  _mode = _mode == PracticeMode.waitForPitch
-                      ? PracticeMode.tempoFollow
-                      : PracticeMode.waitForPitch;
+                  _trackMode = mode;
                 });
               },
+              itemBuilder: (context) => CelloTrackMode.values.map((mode) => PopupMenuItem(
+                value: mode,
+                child: Row(
+                  children: [
+                    Icon(mode.icon, color: const Color(0xFF6C5CE7), size: 18),
+                    const SizedBox(width: 8),
+                    Text(mode.label, style: const TextStyle(fontSize: 13)),
+                  ],
+                ),
+              )).toList(),
             ),
-          ),
         ],
       ),
       body: Column(
         children: [
-          // 1. Current Target Note Status Banner
+          // 1. Practice Mode Segmented Bar
+          _buildModeSelectorBar(),
+
+          // 2. Active Mode Acoustic Status Banner (Mic vs Speaker separation status)
+          _buildModeAcousticBanner(),
+
+          // 3. Current Target Note Status Banner (Live cents deviation, fingering, audition button)
           _buildTargetNoteBanner(currentTargetNote),
 
-          // 2. A-B Loop & Slow Practice Toolbar
+          // 4. A-B Loop & Slow Practice Toolbar
           _buildLoopToolbar(),
 
-          // 3. Visual Pendulum & Beat Pulse Indicator
+          // 5. Visual Pendulum & Beat Pulse Indicator
           _buildBeatPulseIndicator(currentTargetNote),
 
-          // 4. Dynamic Sheet Music Canvas
+          // 6. Dynamic Sheet Music Canvas with interactive note jumping & live pitch trajectory
           Expanded(
             flex: 3,
             child: Container(
@@ -584,7 +699,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
             ),
           ),
 
-          // 5. Cello Interactive Fingerboard (4 strings + active pitch slide guide)
+          // 7. Cello Interactive Fingerboard (4 strings + active pitch slide guide)
           Expanded(
             flex: 3,
             child: CelloFingerboardWidget(
@@ -594,8 +709,80 @@ class _PracticeScreenState extends State<PracticeScreen> {
             ),
           ),
 
-          // 6. Practice Control Bar & Metronome
+          // 8. Practice Control Bar & Metronome
           _buildControlBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeSelectorBar() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      color: Colors.white,
+      child: SegmentedButton<PracticeMode>(
+        segments: [
+          ButtonSegment(
+            value: PracticeMode.demo,
+            icon: const Icon(Icons.headphones, size: 16),
+            label: const Text('名家示范'),
+          ),
+          ButtonSegment(
+            value: PracticeMode.tempoFollow,
+            icon: const Icon(Icons.timer, size: 16),
+            label: const Text('节拍实练'),
+          ),
+          ButtonSegment(
+            value: PracticeMode.waitForPitch,
+            icon: const Icon(Icons.music_note, size: 16),
+            label: const Text('等音演练'),
+          ),
+        ],
+        selected: {_mode},
+        onSelectionChanged: (newSelection) {
+          if (_isPlaying) _stopPractice();
+          setState(() {
+            _mode = newSelection.first;
+            if (_mode == PracticeMode.tempoFollow) {
+              _trackMode = CelloTrackMode.metronomeOnly;
+            }
+          });
+        },
+      ),
+    );
+  }
+
+  Widget _buildModeAcousticBanner() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      color: _mode.badgeColor.withAlpha(20),
+      child: Row(
+        children: [
+          Icon(_mode.icon, size: 14, color: _mode.badgeColor),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              _mode.badgeText,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: _mode.badgeColor,
+              ),
+            ),
+          ),
+          if (_mode == PracticeMode.tempoFollow)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.grey.shade300, width: 0.8),
+              ),
+              child: Text(
+                _trackMode.label.split(' ')[0],
+                style: const TextStyle(fontSize: 10, color: Colors.black87, fontWeight: FontWeight.bold),
+              ),
+            ),
         ],
       ),
     );
@@ -849,7 +1036,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
     String statusText = '请演奏当前音符';
     String guideText = '等待发音...';
 
-    if (_currentDetectedNote != null && _currentDetectedNote!.frequency > 50) {
+    if (_mode == PracticeMode.demo) {
+      badgeColor = const Color(0xFF6C5CE7);
+      statusText = '名家示范演奏中';
+      guideText = '请专注听辨音色与指法';
+    } else if (_currentDetectedNote != null && _currentDetectedNote!.frequency > 50) {
       if (detectedCents.abs() <= 10) {
         badgeColor = const Color(0xFF2ECC71);
         statusText = '✓ 音准完美！';
@@ -870,7 +1061,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
       color: badgeColor.withAlpha(20),
       child: Row(
         children: [
-          // Target note badge & fingering
           Expanded(
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -886,13 +1076,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
-                // Audition button to hear current note
+                // Audition button to hear reference note
                 IconButton(
                   icon: const Icon(Icons.volume_up, size: 20, color: Color(0xFF2C3E50)),
-                  tooltip: '试听目标音',
+                  tooltip: '试听目标音 (自动休眠麦克风防自检)',
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   constraints: const BoxConstraints(),
                   onPressed: () {
+                    // Suppress microphone input during playback + reverberation
                     _ignoreMicUntil = DateTime.now().add(const Duration(milliseconds: 950));
                     _toneService.playMidiNote(target.midi, durationSeconds: 0.8);
                   },
@@ -910,7 +1101,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          // Live Cents Tag - Two lines (Top: deviation, Bottom: finger guide)
           Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -957,7 +1147,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
             IconButton(
               onPressed: _resetPractice,
               icon: const Icon(Icons.refresh),
-              tooltip: '重新开始',
+              tooltip: '重新开始 (重置回起点)',
             ),
 
             // Tempo Controller (BPM)
@@ -984,10 +1174,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
             // Big Start/Pause Button
             ElevatedButton.icon(
               onPressed: _togglePlayPause,
-              icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
-              label: Text(_isPlaying ? '暂停' : '开始练琴'),
+              icon: Icon(_isPlaying ? Icons.pause : (_mode == PracticeMode.demo ? Icons.headphones : Icons.play_arrow)),
+              label: Text(_isPlaying
+                  ? '暂停'
+                  : (_mode == PracticeMode.demo ? '播放示范' : '开始练琴')),
               style: ElevatedButton.styleFrom(
-                backgroundColor: _isPlaying ? Colors.amber.shade700 : const Color(0xFF6C5CE7),
+                backgroundColor: _isPlaying ? Colors.amber.shade700 : _mode.badgeColor,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
