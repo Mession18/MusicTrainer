@@ -20,11 +20,44 @@ class PitchTrajectoryPoint {
   });
 }
 
+/// Per-note OHLC pitch candle (like a stock candlestick / K-line chart).
+/// Records the open, close, high, low pitch deviations (in cents) during
+/// the time the student is playing that note.
+class NotePitchCandle {
+  final int noteIndex;
+  double openCents;  // First detected pitch deviation (cents from target)
+  double closeCents; // Last detected pitch deviation
+  double highCents;  // Highest pitch deviation (most sharp)
+  double lowCents;   // Lowest pitch deviation (most flat)
+  int sampleCount;
+
+  NotePitchCandle({
+    required this.noteIndex,
+    required this.openCents,
+    this.closeCents = 0.0,
+    this.highCents = double.negativeInfinity,
+    this.lowCents = double.infinity,
+    this.sampleCount = 0,
+  });
+
+  void addSample(double cents) {
+    if (sampleCount == 0) openCents = cents;
+    closeCents = cents;
+    if (cents > highCents) highCents = cents;
+    if (cents < lowCents) lowCents = cents;
+    sampleCount++;
+  }
+
+  /// True if at least 2 samples recorded (enough for a meaningful candle)
+  bool get isValid => sampleCount >= 2;
+}
+
 class SheetMusicWidget extends StatefulWidget {
   final MusicalScore score;
   final int activeNoteIndex;
   final NoteInfo? currentDetectedNote;
   final List<PitchTrajectoryPoint> pitchTrajectory;
+  final List<NotePitchCandle> pitchCandles;
   final ValueChanged<int>? onNoteTapped;
 
   const SheetMusicWidget({
@@ -33,6 +66,7 @@ class SheetMusicWidget extends StatefulWidget {
     required this.activeNoteIndex,
     this.currentDetectedNote,
     this.pitchTrajectory = const [],
+    this.pitchCandles = const [],
     this.onNoteTapped,
   });
 
@@ -105,6 +139,7 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
             activeNoteIndex: widget.activeNoteIndex,
             currentDetectedNote: widget.currentDetectedNote,
             pitchTrajectory: widget.pitchTrajectory,
+            pitchCandles: widget.pitchCandles,
           ),
         ),
       ),
@@ -117,12 +152,14 @@ class ScoreCanvasPainter extends CustomPainter {
   final int activeNoteIndex;
   final NoteInfo? currentDetectedNote;
   final List<PitchTrajectoryPoint> pitchTrajectory;
+  final List<NotePitchCandle> pitchCandles;
 
   ScoreCanvasPainter({
     required this.score,
     required this.activeNoteIndex,
     this.currentDetectedNote,
     this.pitchTrajectory = const [],
+    this.pitchCandles = const [],
   });
 
   static const double staffTop = 85.0;
@@ -181,8 +218,11 @@ class ScoreCanvasPainter extends CustomPainter {
       currentX += noteSpacing;
     }
 
-    // 4. Draw Real-time Pitch Trajectory Curve (音频高低走线)
+    // 4. Draw Real-time Pitch Trajectory Curve (音频高低走线 ECG心电图式连续音高线)
     _drawPitchTrajectory(canvas);
+
+    // 5. Draw K-line Candlestick per note (股市K线图式 音高OHLC柱)
+    _drawPitchCandles(canvas);
   }
 
   /// Draws the linear pitch trajectory curve on the staff
@@ -193,8 +233,8 @@ class ScoreCanvasPainter extends CustomPainter {
       final p1 = pitchTrajectory[i];
       final p2 = pitchTrajectory[i + 1];
 
-      // Don't connect points if there's a huge horizontal gap (e.g. jumped notes)
-      if ((p2.x - p1.x).abs() > noteSpacing * 1.5) continue;
+      // Don't connect points if jumping backward or across a large gap
+      if (p2.x < p1.x || (p2.x - p1.x) > noteSpacing * 1.5) continue;
 
       Color segmentColor;
       if (p2.status == PitchStatus.inTune) {
@@ -227,6 +267,90 @@ class ScoreCanvasPainter extends CustomPainter {
     Color dotColor = latest.status == PitchStatus.inTune ? const Color(0xFF2ECC71) : const Color(0xFFE67E22);
     canvas.drawCircle(Offset(latest.x, latest.y), 6.0, Paint()..color = dotColor.withAlpha(100));
     canvas.drawCircle(Offset(latest.x, latest.y), 3.5, Paint()..color = dotColor);
+  }
+
+  /// Draws K-line candlestick bars per note (股市K线图式音高OHLC).
+  /// Each note gets a vertical bar showing:
+  ///  - Wick/shadow line: full high-low cents range
+  ///  - Body rectangle: open-close cents range
+  ///  - Green body = pitch improved (close closer to 0 than open), red = drifted
+  void _drawPitchCandles(Canvas canvas) {
+    if (pitchCandles.isEmpty) return;
+
+    // Scale matches trajectory: 0.25 pixels per cent (±12.5px for a quarter tone)
+    const double centsScale = 0.25;
+
+    for (final candle in pitchCandles) {
+      if (!candle.isValid) continue;
+      if (candle.noteIndex < 0 || candle.noteIndex >= score.allNotes.length) continue;
+
+      final note = score.allNotes[candle.noteIndex];
+      if (note.isRest) continue;
+
+      final double noteX = 85.0 + candle.noteIndex * noteSpacing;
+      final double targetY = getYForMidi(note.midi);
+
+      // Convert cents deviations to Y positions (negative cents = sharp = up on staff)
+      final double highY = targetY - (candle.highCents * centsScale);
+      final double lowY = targetY - (candle.lowCents * centsScale);
+      final double openY = targetY - (candle.openCents * centsScale);
+      final double closeY = targetY - (candle.closeCents * centsScale);
+
+      // Determine candle color: green if improved (close nearer to target), red if drifted
+      final bool improved = candle.closeCents.abs() <= candle.openCents.abs();
+      final Color bodyColor = improved
+          ? const Color(0xFF2ECC71) // Green — improved toward target
+          : const Color(0xFFE74C3C); // Red — drifted away
+
+      // Draw wick (high-low shadow line) — offset to right of note head
+      final double candleX = noteX + 14.0;
+      final wickPaint = Paint()
+        ..color = bodyColor.withAlpha(160)
+        ..strokeWidth = 1.2
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(candleX, highY), Offset(candleX, lowY), wickPaint);
+
+      // Draw body (open-close rectangle)
+      final double bodyTop = math.min(openY, closeY);
+      final double bodyBottom = math.max(openY, closeY);
+      final double bodyHeight = math.max(2.0, bodyBottom - bodyTop); // Minimum 2px
+      const double bodyWidth = 6.0;
+
+      final bodyRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(candleX - bodyWidth / 2, bodyTop, bodyWidth, bodyHeight),
+        const Radius.circular(1.5),
+      );
+
+      // Fill
+      final bodyFillPaint = Paint()
+        ..color = bodyColor.withAlpha(improved ? 200 : 180)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(bodyRect, bodyFillPaint);
+
+      // Border
+      final bodyStrokePaint = Paint()
+        ..color = bodyColor
+        ..strokeWidth = 0.8
+        ..style = PaintingStyle.stroke;
+      canvas.drawRRect(bodyRect, bodyStrokePaint);
+
+      // Draw tiny open/close tick marks
+      final tickPaint = Paint()
+        ..color = bodyColor
+        ..strokeWidth = 1.0;
+      // Open tick (left)
+      canvas.drawLine(
+        Offset(candleX - bodyWidth / 2 - 2, openY),
+        Offset(candleX - bodyWidth / 2, openY),
+        tickPaint,
+      );
+      // Close tick (right)
+      canvas.drawLine(
+        Offset(candleX + bodyWidth / 2, closeY),
+        Offset(candleX + bodyWidth / 2 + 2, closeY),
+        tickPaint,
+      );
+    }
   }
 
   /// Draws a stylized Bass Clef on the staff
@@ -463,6 +587,7 @@ class ScoreCanvasPainter extends CustomPainter {
     return oldDelegate.activeNoteIndex != activeNoteIndex ||
         oldDelegate.currentDetectedNote != currentDetectedNote ||
         oldDelegate.pitchTrajectory != pitchTrajectory ||
+        oldDelegate.pitchCandles != pitchCandles ||
         oldDelegate.score != score;
   }
 }

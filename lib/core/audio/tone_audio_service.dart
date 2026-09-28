@@ -566,11 +566,14 @@ class ToneAudioService {
   /// Synthesizes an entire musical score into a single continuous, seamless WAV file.
   /// Eliminates 100% of dropped notes, SoundPool loading delays, and JNI timing jitter.
   /// Fast 16th notes (e.g. Bach Prelude) flow into one another with authentic singing cello legato.
+  /// Supports sample-accurate woodblock metronome synchronization directly in the same audio stream.
   static Uint8List generateScoreWav({
     required MusicalScore score,
     double tempoBpm = 60.0,
     int sampleRate = 22050,
     double volume = 0.92,
+    bool includeMelody = true,
+    bool includeMetronome = false,
   }) {
     if (score.allNotes.isEmpty) {
       return generateToneWav(frequency: 220.0, durationSeconds: 1.0);
@@ -613,46 +616,79 @@ class ToneAudioService {
     final Float64List buffer = Float64List(totalSamples);
     double phase = 0.0;
 
-    for (int nIdx = 0; nIdx < score.allNotes.length; nIdx++) {
-      final note = score.allNotes[nIdx];
-      if (note.isRest || note.midi <= 0) continue;
+    // 1. Synthesize Cello Melody (if requested)
+    if (includeMelody) {
+      for (int nIdx = 0; nIdx < score.allNotes.length; nIdx++) {
+        final note = score.allNotes[nIdx];
+        if (note.isRest || note.midi <= 0) continue;
 
-      final double noteStartSec = (60.0 / tempoBpm) * note.startBeat;
-      final double noteDurSec = (60.0 / tempoBpm) * note.durationBeats;
-      final int startSample = (sampleRate * noteStartSec).round();
-      // 6% singing legato decay into next note
-      final double soundDurSec = noteDurSec * 1.06;
-      final int soundSamples = (sampleRate * soundDurSec).round();
-      final double freq = NoteConverter.midiToFrequency(note.midi);
+        final double noteStartSec = (60.0 / tempoBpm) * note.startBeat;
+        final double noteDurSec = (60.0 / tempoBpm) * note.durationBeats;
+        final int startSample = (sampleRate * noteStartSec).round();
+        // 6% singing legato decay into next note
+        final double soundDurSec = noteDurSec * 1.06;
+        final int soundSamples = (sampleRate * soundDurSec).round();
+        final double freq = NoteConverter.midiToFrequency(note.midi);
 
-      final int attSamples = math.min(soundSamples ~/ 4, (sampleRate * 0.022).round());
-      final int relSamples = math.min(soundSamples ~/ 3, (sampleRate * 0.040).round());
-      final int relStart = soundSamples - relSamples;
+        final int attSamples = math.min(soundSamples ~/ 4, (sampleRate * 0.022).round());
+        final int relSamples = math.min(soundSamples ~/ 3, (sampleRate * 0.040).round());
+        final int relStart = soundSamples - relSamples;
 
-      for (int i = 0; i < soundSamples; i++) {
-        final int bufIdx = startSample + i;
-        if (bufIdx >= numSamples) break;
+        for (int i = 0; i < soundSamples; i++) {
+          final int bufIdx = startSample + i;
+          if (bufIdx >= numSamples) break;
 
-        double env = 1.0;
-        if (i < attSamples) {
-          env = 0.5 * (1.0 - math.cos(math.pi * i / math.max(1, attSamples)));
-        } else if (i >= relStart) {
-          final relIdx = i - relStart;
-          final p = (relIdx / math.max(1, relSamples)).clamp(0.0, 1.0);
-          env = 0.5 * (1.0 + math.cos(math.pi * p));
+          double env = 1.0;
+          if (i < attSamples) {
+            env = 0.5 * (1.0 - math.cos(math.pi * i / math.max(1, attSamples)));
+          } else if (i >= relStart) {
+            final relIdx = i - relStart;
+            final p = (relIdx / math.max(1, relSamples)).clamp(0.0, 1.0);
+            env = 0.5 * (1.0 + math.cos(math.pi * p));
+          }
+
+          phase += 2 * math.pi * freq / sampleRate;
+          if (phase > 2000 * math.pi) phase -= 2000 * math.pi;
+
+          // Rich cello acoustic timbre
+          final double s1 = math.sin(phase);
+          final double s2 = 0.48 * math.sin(2 * phase);
+          final double s3 = 0.24 * math.sin(3 * phase);
+          final double s4 = 0.10 * math.sin(4 * phase);
+          final double wave = (s1 + s2 + s3 + s4) / 1.82 * env * volume;
+
+          buffer[bufIdx] += wave;
         }
+      }
+    }
 
-        phase += 2 * math.pi * freq / sampleRate;
-        if (phase > 2000 * math.pi) phase -= 2000 * math.pi;
+    // 2. Synthesize Woodblock Metronome Clicks directly in stream (if requested)
+    if (includeMetronome) {
+      double currentMeasureStartBeat = 0.0;
+      for (final m in score.measures) {
+        final int beatsCount = m.timeSignatureNumerator;
+        final double beatStep = 4.0 / m.timeSignatureDenominator;
+        for (int b = 0; b < beatsCount; b++) {
+          final double beatBeat = currentMeasureStartBeat + b * beatStep;
+          if (beatBeat > totalBeats) break;
+          final bool isDownbeat = (b == 0);
+          final double freq1 = isDownbeat ? 640.0 : 480.0;
+          final double freq2 = freq1 * 2.15;
+          const double clickDurSec = 0.024;
+          final int clickSamples = (sampleRate * clickDurSec).round();
+          final int startSample = (sampleRate * (60.0 / tempoBpm) * beatBeat).round();
 
-        // Rich cello acoustic timbre
-        final double s1 = math.sin(phase);
-        final double s2 = 0.48 * math.sin(2 * phase);
-        final double s3 = 0.24 * math.sin(3 * phase);
-        final double s4 = 0.10 * math.sin(4 * phase);
-        final double wave = (s1 + s2 + s3 + s4) / 1.82 * env * volume;
-
-        buffer[bufIdx] += wave;
+          for (int s = 0; s < clickSamples; s++) {
+            final int bufIdx = startSample + s;
+            if (bufIdx >= numSamples) break;
+            final double t = s / sampleRate;
+            final double progress = s / clickSamples;
+            final double env = math.exp(-progress * 9.5) * math.sin(math.pi * math.min(1.0, progress * 8.0));
+            final double clickWave = (math.sin(2 * math.pi * freq1 * t) * 0.70 + math.sin(2 * math.pi * freq2 * t) * 0.30) * env * 0.45;
+            buffer[bufIdx] += clickWave;
+          }
+        }
+        currentMeasureStartBeat += beatsCount * beatStep;
       }
     }
 
@@ -719,18 +755,26 @@ class ToneAudioService {
     } catch (_) {}
   }
 
-  /// Plays the complete continuous score demonstration.
+  /// Plays the complete continuous score demonstration or practice track.
   /// Zero dropped notes, zero latency jitter, and smooth seeking support.
   Future<void> playScore(
     MusicalScore score, {
     double tempoBpm = 60.0,
     int startPositionMs = 0,
+    bool includeMelody = true,
+    bool includeMetronome = false,
+    double volume = 0.95,
   }) async {
     if (!isAudioEnabled) return;
     try {
-      final key = 'score_${score.id}_${tempoBpm.round()}';
+      final key = 'score_${score.id}_${tempoBpm.round()}_m${includeMelody ? 1 : 0}_c${includeMetronome ? 1 : 0}';
       final file = await _getOrCreateWavFile(key, () {
-        return generateScoreWav(score: score, tempoBpm: tempoBpm);
+        return generateScoreWav(
+          score: score,
+          tempoBpm: tempoBpm,
+          includeMelody: includeMelody,
+          includeMetronome: includeMetronome,
+        );
       });
 
       await _scorePlayer.stop();
@@ -738,7 +782,7 @@ class ToneAudioService {
       if (startPositionMs > 0) {
         await _scorePlayer.seek(Duration(milliseconds: startPositionMs));
       }
-      await _scorePlayer.setVolume(0.95);
+      await _scorePlayer.setVolume(volume);
       await _scorePlayer.resume();
     } catch (_) {}
   }

@@ -72,6 +72,24 @@ void main() {
       for (int i = totalSamples - 100; i < totalSamples; i++) {
         expect(byteData.getInt16(44 + i * 2), 0);
       }
+
+      // Also verify metronome-only and melody+metronome stream generation
+      final metronomeScoreWav = ToneAudioService.generateScoreWav(
+        score: SampleScores.twinkleLittleStar,
+        tempoBpm: 120.0,
+        includeMelody: false,
+        includeMetronome: true,
+      );
+      expect(metronomeScoreWav.length, greaterThan(10000));
+      expect(String.fromCharCodes(metronomeScoreWav.sublist(0, 4)), 'RIFF');
+
+      final fullScoreWav = ToneAudioService.generateScoreWav(
+        score: SampleScores.twinkleLittleStar,
+        tempoBpm: 120.0,
+        includeMelody: true,
+        includeMetronome: true,
+      );
+      expect(fullScoreWav.length, greaterThan(10000));
     });
   });
 
