@@ -61,10 +61,12 @@ enum CelloTrackMode {
 
 class PracticeScreen extends StatefulWidget {
   final MusicalScore initialScore;
+  final PracticeMode? initialMode;
 
   const PracticeScreen({
     super.key,
     required this.initialScore,
+    this.initialMode,
   });
 
   @override
@@ -80,7 +82,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   StreamSubscription<void>? _scoreCompleteSub;
 
   PracticeMode _mode = PracticeMode.tempoFollow;
-  CelloTrackMode _trackMode = CelloTrackMode.metronomeOnly;
+  CelloTrackMode _trackMode = CelloTrackMode.full;
   bool _showHandFrame = true;
   DateTime? _sessionStartTime;
   bool _isPlaying = false;
@@ -118,6 +120,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
   void initState() {
     super.initState();
     _score = widget.initialScore;
+    if (widget.initialMode != null) {
+      _mode = widget.initialMode!;
+    }
     _tempoBpm = _score.tempoBpm;
     _loopEndIndex = math.min(8, _score.allNotes.length - 1);
     _toneService.preloadScoreNotes(_score);
@@ -744,7 +749,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
           setState(() {
             _mode = newSelection.first;
             if (_mode == PracticeMode.tempoFollow) {
-              _trackMode = CelloTrackMode.metronomeOnly;
+              _trackMode = CelloTrackMode.full;
             }
           });
         },
@@ -768,21 +773,70 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 fontWeight: FontWeight.bold,
                 color: _mode.badgeColor,
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (_mode == PracticeMode.tempoFollow)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: Colors.grey.shade300, width: 0.8),
-              ),
-              child: Text(
-                _trackMode.label.split(' ')[0],
-                style: const TextStyle(fontSize: 10, color: Colors.black87, fontWeight: FontWeight.bold),
+          if (_mode == PracticeMode.tempoFollow) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () {
+                setState(() {
+                  // Cycle through audio accompaniment modes
+                  if (_trackMode == CelloTrackMode.full) {
+                    _trackMode = CelloTrackMode.metronomeOnly;
+                  } else if (_trackMode == CelloTrackMode.metronomeOnly) {
+                    _trackMode = CelloTrackMode.melodyOnly;
+                  } else {
+                    _trackMode = CelloTrackMode.full;
+                  }
+                });
+              },
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly
+                      ? const Color(0xFF6C5CE7)
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly
+                        ? const Color(0xFF6C5CE7)
+                        : Colors.grey.shade400,
+                    width: 1.0,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _trackMode.icon,
+                      size: 13,
+                      color: _trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly
+                          ? Colors.white
+                          : Colors.black87,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _trackMode == CelloTrackMode.full
+                          ? '琴声+节拍'
+                          : _trackMode == CelloTrackMode.melodyOnly
+                              ? '纯琴声'
+                              : '纯节拍器',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: _trackMode == CelloTrackMode.full || _trackMode == CelloTrackMode.melodyOnly
+                            ? Colors.white
+                            : Colors.black87,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+          ],
         ],
       ),
     );
@@ -1048,32 +1102,33 @@ class _PracticeScreenState extends State<PracticeScreen> {
       } else if (detectedCents > 10) {
         badgeColor = const Color(0xFFE67E22);
         statusText = '↑ 偏高 +${detectedCents.toInt()} 音分';
-        guideText = '手指往琴枕微滑';
+        guideText = '手指往琴枕微调 ◀';
       } else {
         badgeColor = const Color(0xFF3498DB);
         statusText = '↓ 偏低 ${detectedCents.toInt()} 音分';
-        guideText = '手指往琴身延伸';
+        guideText = '手指往琴身延伸 ▶';
       }
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       color: badgeColor.withAlpha(20),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          // Left side: Target Note Box + Audition button + Fingering
           Expanded(
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: const Color(0xFF2C3E50),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     target.displayName,
-                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                 ),
                 // Audition button to hear reference note
@@ -1090,10 +1145,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 ),
                 const SizedBox(width: 4),
                 if (fingering != null)
-                  Flexible(
+                  Expanded(
                     child: Text(
                       '${fingering.string.name.split(' ')[0]} ${fingering.position.shortName} · ${fingering.finger.label}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black87),
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.black87),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -1101,24 +1157,45 @@ class _PracticeScreenState extends State<PracticeScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                statusText,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeColor),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                guideText,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: badgeColor == Colors.grey ? Colors.grey.shade600 : badgeColor.withAlpha(220),
+          // Right side: 2 rows (Row 1: Cents Badge, Row 2: Finger direction action)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 150),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // Line 1: Cents status tag
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                // Line 2: Finger direction hint
+                Text(
+                  guideText,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: badgeColor == Colors.grey ? Colors.grey.shade600 : badgeColor,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
           ),
         ],
       ),

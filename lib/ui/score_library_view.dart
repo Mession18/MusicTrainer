@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../core/score/cello_curriculum.dart';
 import '../core/score/musescore_parser.dart';
 import '../core/score/sample_scores.dart';
 import '../core/score/score_model.dart';
@@ -15,6 +16,7 @@ class ScoreLibraryView extends StatefulWidget {
 class _ScoreLibraryViewState extends State<ScoreLibraryView> {
   final List<MusicalScore> _customScores = [];
   bool _isImporting = false;
+  String _selectedStage = '全部曲目';
 
   void _importMuseScoreFile() async {
     setState(() => _isImporting = true);
@@ -72,9 +74,22 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     );
   }
 
+  Color _getStageColor(String stageLevel) {
+    if (stageLevel.contains('入门')) return const Color(0xFF2ECC71); // 绿
+    if (stageLevel.contains('初级')) return const Color(0xFF3498DB); // 蓝
+    if (stageLevel.contains('拓展')) return const Color(0xFF00CEC9); // 青
+    if (stageLevel.contains('中级') || stageLevel.contains('跨越')) return const Color(0xFFE67E22); // 橙
+    if (stageLevel.contains('换把') || stageLevel.contains('穿梭')) return const Color(0xFF9B59B6); // 紫
+    if (stageLevel.contains('大师') || stageLevel.contains('名作')) return const Color(0xFFE74C3C); // 红
+    return const Color(0xFF6C5CE7);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final defaultScores = SampleScores.defaultScores;
+    final allScores = SampleScores.allCurriculumScores;
+    final filteredScores = _selectedStage == '全部曲目'
+        ? allScores
+        : allScores.where((s) => s.stageLevel.contains(_selectedStage)).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -98,13 +113,42 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
             const SizedBox(height: 20),
           ],
 
-          // 3. Built-in Cello Master Repertoire
-          const Text(
-            '内置大提琴经典练琴曲目',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+          // 3. Built-in Cello Master Repertoire Section
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                '经典体系化练琴曲库',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              Text(
+                '共 ${filteredScores.length} 首',
+                style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
-          ...defaultScores.map((s) => _buildScoreItem(s, isCustom: false)),
+
+          // Stage Filter Chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: CelloCurriculumManager.stageFilters.map((stage) {
+                final isSelected = _selectedStage == stage;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(stage),
+                    selected: isSelected,
+                    onSelected: (_) => setState(() => _selectedStage = stage),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          ...filteredScores.map((s) => _buildScoreItem(s, isCustom: false)),
         ],
       ),
     );
@@ -165,6 +209,8 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
   }
 
   Widget _buildScoreItem(MusicalScore score, {required bool isCustom}) {
+    final stageColor = isCustom ? const Color(0xFF9B59B6) : _getStageColor(score.stageLevel);
+
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -175,7 +221,7 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
           width: 48,
           height: 48,
           decoration: BoxDecoration(
-            color: isCustom ? Colors.purple.shade50 : Colors.blue.shade50,
+            color: stageColor.withAlpha(25),
             borderRadius: BorderRadius.circular(12),
           ),
           alignment: Alignment.center,
@@ -183,7 +229,7 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
             '𝄢',
             style: TextStyle(
               fontSize: 28,
-              color: isCustom ? Colors.purple.shade700 : const Color(0xFF2C3E50),
+              color: stageColor,
             ),
           ),
         ),
@@ -198,12 +244,12 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: Colors.blueGrey.shade50,
+                color: stageColor.withAlpha(20),
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
                 score.stageLevel,
-                style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade700, fontWeight: FontWeight.bold),
+                style: TextStyle(fontSize: 10, color: stageColor, fontWeight: FontWeight.bold),
               ),
             ),
           ],

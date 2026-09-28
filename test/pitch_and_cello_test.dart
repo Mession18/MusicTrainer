@@ -115,9 +115,10 @@ void main() {
   });
 
   group('Cello Pedagogical Curriculum & Stage Scores Tests', () {
-    test('Curriculum has 4 well-structured stages with methodology and scores', () {
+    test('Curriculum has 6 well-structured stages with 24 steps, methodology and scores', () {
       final stages = CelloCurriculumManager.stages;
-      expect(stages.length, 4);
+      expect(stages.length, 6);
+      expect(CelloCurriculumManager.allSteps.length, 24);
 
       for (final stage in stages) {
         expect(stage.name.isNotEmpty, true);
@@ -127,7 +128,18 @@ void main() {
         expect(stage.leftHandTechniques.isNotEmpty, true);
         expect(stage.recommendedBooks.isNotEmpty, true);
         expect(stage.practiceGoals.isNotEmpty, true);
+        expect(stage.steps.length, 4);
         expect(stage.scores.isNotEmpty, true);
+
+        for (final step in stage.steps) {
+          expect(step.title.isNotEmpty, true);
+          expect(step.school.isNotEmpty, true);
+          expect(step.objective.isNotEmpty, true);
+          expect(step.biomechanicsTips.isNotEmpty, true);
+          expect(step.commonPitfalls.isNotEmpty, true);
+          expect(step.passingCriteria.isNotEmpty, true);
+          expect(step.score.allNotes.isNotEmpty, true);
+        }
 
         for (final score in stage.scores) {
           expect(score.allNotes.isNotEmpty, true);
@@ -138,7 +150,7 @@ void main() {
       }
 
       // Total curriculum scores count
-      expect(SampleScores.allCurriculumScores.length, 11);
+      expect(SampleScores.allCurriculumScores.length, 24);
     });
   });
 

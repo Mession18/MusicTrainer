@@ -81,10 +81,12 @@ class _ScorePracticeTabState extends State<ScorePracticeTab> {
   String _selectedStage = '全部曲目';
 
   Color _getStageColor(String stageLevel) {
-    if (stageLevel.contains('入门')) return const Color(0xFF2ECC71);
-    if (stageLevel.contains('初级')) return const Color(0xFF3498DB);
-    if (stageLevel.contains('中级')) return const Color(0xFFE67E22);
-    if (stageLevel.contains('大师') || stageLevel.contains('高级')) return const Color(0xFF9B59B6);
+    if (stageLevel.contains('入门')) return const Color(0xFF2ECC71); // 绿
+    if (stageLevel.contains('初级')) return const Color(0xFF3498DB); // 蓝
+    if (stageLevel.contains('拓展')) return const Color(0xFF00CEC9); // 青
+    if (stageLevel.contains('中级') || stageLevel.contains('跨越')) return const Color(0xFFE67E22); // 橙
+    if (stageLevel.contains('换把') || stageLevel.contains('穿梭')) return const Color(0xFF9B59B6); // 紫
+    if (stageLevel.contains('大师') || stageLevel.contains('名作')) return const Color(0xFFE74C3C); // 红
     return const Color(0xFF6C5CE7);
   }
 
@@ -162,7 +164,7 @@ class _ScorePracticeTabState extends State<ScorePracticeTab> {
                         color: Colors.white.withAlpha(35),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Text('4大阶梯体系', style: TextStyle(color: Colors.white, fontSize: 11)),
+                      child: const Text('6大阶梯体系 · 24步进阶', style: TextStyle(color: Colors.white, fontSize: 11)),
                     ),
                   ],
                 ),
@@ -173,7 +175,7 @@ class _ScorePracticeTabState extends State<ScorePracticeTab> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  '覆盖入门启蒙、换弦进阶、第4把位到大师名作。支持等音模式与节拍旋律跟练。',
+                  '融合铃木、多尔茨霍尔、李、费埃尔、克伦格尔、杜波特、波佩尔与巴赫无伴奏组曲，每步直通精选曲目。',
                   style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 16),

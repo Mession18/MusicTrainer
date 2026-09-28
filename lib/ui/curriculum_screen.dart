@@ -26,11 +26,14 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
     super.dispose();
   }
 
-  void _openPractice(MusicalScore score) {
+  void _openPractice(MusicalScore score, {PracticeMode? mode}) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => PracticeScreen(initialScore: score),
+        builder: (_) => PracticeScreen(
+          initialScore: score,
+          initialMode: mode,
+        ),
       ),
     );
   }
@@ -38,14 +41,18 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
   Color _getStageColor(int level) {
     switch (level) {
       case 1:
-        return const Color(0xFF2ECC71); // Green
+        return const Color(0xFF2ECC71); // 翡翠绿 - 启蒙筑基
       case 2:
-        return const Color(0xFF3498DB); // Blue
+        return const Color(0xFF3498DB); // 晴空蓝 - 初级发音
       case 3:
-        return const Color(0xFFE67E22); // Orange
+        return const Color(0xFF00CEC9); // 湖水青 - 把位探索
       case 4:
+        return const Color(0xFFE67E22); // 暖阳橙 - 歌唱揉弦
+      case 5:
+        return const Color(0xFF9B59B6); // 典雅紫 - 换把飞跃
+      case 6:
       default:
-        return const Color(0xFF9B59B6); // Purple
+        return const Color(0xFFE74C3C); // 耀石红 - 大师殿堂
     }
   }
 
@@ -55,7 +62,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('大提琴体系化教学与各阶段跟练', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        title: const Text('大提琴名派教学体系与24步进阶', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
         actions: [
           TextButton.icon(
             onPressed: () {
@@ -123,16 +130,16 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.white.withAlpha(50),
+                      color: Colors.white.withAlpha(60),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'STAGE ${stage.levelNumber}',
+                      'STAGE ${stage.levelNumber} · 阶段里程碑',
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                   ),
                   Text(
-                    '${stage.scores.length} 首跟练乐谱',
+                    '${stage.steps.length} 个训练里程碑 · 配套精选乐谱',
                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                 ],
@@ -151,7 +158,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.black.withAlpha(30),
+                  color: Colors.black.withAlpha(35),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
@@ -172,23 +179,51 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
         ),
         const SizedBox(height: 20),
 
-        // 2. Methodology & Core Philosophy
-        _buildSectionHeader(Icons.lightbulb_outline, '教学理念与阶段总述', color),
+        // 2. School Philosophy & Methodology
+        _buildSectionHeader(Icons.account_balance, '学派渊源与教学体系', color),
         Card(
           elevation: 0,
           color: const Color(0xFFF8FAFC),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: Colors.grey.shade200)),
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Text(
-              stage.methodologyOverview,
-              style: const TextStyle(fontSize: 13, height: 1.6, color: Color(0xFF334155)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: color.withAlpha(25),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '【传承流派】',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: color),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        stage.schoolPhilosophy,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 18),
+                Text(
+                  stage.methodologyOverview,
+                  style: const TextStyle(fontSize: 12.5, height: 1.6, color: Color(0xFF334155)),
+                ),
+              ],
             ),
           ),
         ),
         const SizedBox(height: 16),
 
-        // 3. Bowing & Left Hand Techniques (2 Columns or cards)
+        // 3. Bowing & Left Hand Techniques
         _buildSectionHeader(Icons.auto_awesome, '核心技术与手型规范', color),
         Card(
           elevation: 0,
@@ -203,7 +238,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
                   children: [
                     Icon(Icons.brush, size: 18, color: Color(0xFF6C5CE7)),
                     SizedBox(width: 6),
-                    Text('【右手运弓核心】', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    Text('【右手运弓机能】', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -216,7 +251,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
                   children: [
                     Icon(Icons.pan_tool_outlined, size: 18, color: Color(0xFF6C5CE7)),
                     SizedBox(width: 6),
-                    Text('【左手按弦手型】', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    Text('【左手按弦手型】', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -231,7 +266,7 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
         const SizedBox(height: 16),
 
         // 4. Recommended Books & Goals
-        _buildSectionHeader(Icons.menu_book, '推荐教材与通关考核', color),
+        _buildSectionHeader(Icons.menu_book, '推荐教材与考核目标', color),
         Card(
           elevation: 0,
           color: const Color(0xFFF8FAFC),
@@ -260,13 +295,16 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
         ),
         const SizedBox(height: 24),
 
-        // 5. Stage Scores for Follow-Along Practice
-        _buildSectionHeader(Icons.library_music, '本阶段配套乐谱智能跟练', color),
+        // 5. Stage Steps & Dedicated Practice Scores (The core 4 steps!)
+        _buildSectionHeader(Icons.timeline, '本阶段 4 大里程碑步骤与配套乐谱', color),
         const SizedBox(height: 6),
-        const Text('支持等音练琴（拉准才走）与节拍跟练（参考旋律伴音同步播放）：', style: TextStyle(fontSize: 12, color: Colors.grey)),
+        const Text(
+          '每一步骤均融合学派教学法，直通配套乐谱。支持名家示范听赏与实琴智能评测：',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
         const SizedBox(height: 12),
 
-        ...stage.scores.map((score) => _buildScorePracticeCard(score, color)),
+        ...stage.steps.map((step) => _buildStepMilestoneCard(step, color)),
         const SizedBox(height: 30),
       ],
     );
@@ -288,90 +326,235 @@ class _CurriculumScreenState extends State<CurriculumScreen> with SingleTickerPr
     );
   }
 
-  Widget _buildScorePracticeCard(MusicalScore score, Color stageColor) {
+  Widget _buildStepMilestoneCard(CurriculumStep step, Color stageColor) {
+    final score = step.score;
+
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 18),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: stageColor.withAlpha(60), width: 1.2),
+      ),
+      elevation: 2,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Top Row: Step Tag + Title + Difficulty Stars
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: stageColor,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                   child: Text(
-                    score.title,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                    'STEP ${step.stepNumber}',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
                   ),
                 ),
-                // Star difficulty
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        step.title,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                      ),
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF6C5CE7).withAlpha(15),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '📖 流派：${step.school}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF6C5CE7), fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Difficulty Stars
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: List.generate(
                     score.difficultyStars,
-                    (idx) => const Icon(Icons.star, size: 14, color: Colors.amber),
+                    (idx) => const Icon(Icons.star, size: 13, color: Colors.amber),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              '${score.composer} · ${score.keySignature} · ${score.tempoBpm.toInt()} BPM · ${score.totalNotesCount} 音符',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            const SizedBox(height: 12),
+
+            // Objective Card
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.flag, size: 14, color: Color(0xFF2ECC71)),
+                      SizedBox(width: 6),
+                      Text('训练目标：', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155))),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    step.objective,
+                    style: const TextStyle(fontSize: 12, height: 1.45, color: Color(0xFF475569)),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 8),
-            // Tags
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: score.tags.map((tag) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: stageColor.withAlpha(20),
-                  borderRadius: BorderRadius.circular(6),
+
+            // Biomechanics Tips
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.tips_and_updates_outlined, size: 14, color: Colors.amber),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: RichText(
+                    text: TextSpan(
+                      children: [
+                        const TextSpan(
+                          text: '动作机能：',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF2C3E50)),
+                        ),
+                        TextSpan(
+                          text: step.biomechanicsTips.join('； '),
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                child: Text(
-                  tag,
-                  style: TextStyle(fontSize: 11, color: stageColor, fontWeight: FontWeight.w600),
-                ),
-              )).toList(),
+              ],
             ),
-            const SizedBox(height: 10),
-            // Teaching Tip
+            const SizedBox(height: 6),
+
+            // Common Pitfalls
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.redAccent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: RichText(
+                    text: TextSpan(
+                      children: [
+                        const TextSpan(
+                          text: '避坑指南：',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFC0392B)),
+                        ),
+                        TextSpan(
+                          text: step.commonPitfalls.join('； '),
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+
+            // Passing Criteria
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.check_circle_outline, size: 14, color: Color(0xFF2ECC71)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: RichText(
+                    text: TextSpan(
+                      children: [
+                        const TextSpan(
+                          text: '通关标准：',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF27AE60)),
+                        ),
+                        TextSpan(
+                          text: step.passingCriteria,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+
+            // Score Information Container
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(8),
+                color: stageColor.withAlpha(12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: stageColor.withAlpha(40)),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.school_outlined, size: 15, color: Colors.blueGrey),
-                  const SizedBox(width: 6),
+                  const Icon(Icons.library_music, color: Color(0xFF6C5CE7), size: 20),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      '教学重点：${score.teachingFocus}',
-                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '配套曲目：《${score.title}》',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${score.composer} · ${score.keySignature} · ${score.tempoBpm.toInt()} BPM · 共 ${score.totalNotesCount} 音符',
+                          style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
+
+            // Dual Action Buttons: [🔊 示范听赏] & [🎻 立即跟练]
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                OutlinedButton.icon(
+                  onPressed: () => _openPractice(score, mode: PracticeMode.demo),
+                  icon: const Icon(Icons.headphones, size: 15),
+                  label: const Text('范奏听赏'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF6C5CE7),
+                    side: const BorderSide(color: Color(0xFF6C5CE7)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
-                  onPressed: () => _openPractice(score),
-                  icon: const Icon(Icons.play_arrow, size: 18),
-                  label: const Text('进入智能跟练'),
+                  onPressed: () => _openPractice(score, mode: PracticeMode.tempoFollow),
+                  icon: const Icon(Icons.play_arrow, size: 16),
+                  label: const Text('立即跟练'),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF6C5CE7),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                 ),
               ],

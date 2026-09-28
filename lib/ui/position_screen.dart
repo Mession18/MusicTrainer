@@ -227,9 +227,26 @@ class _PositionScreenState extends State<PositionScreen> {
       ),
       body: Column(
         children: [
+          // Header showing total positions and scroll hint
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  '把位专项库 (半把位 ~ 7把位 ~ 换把)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2C3E50)),
+                ),
+                Text(
+                  '共 ${CelloPositionExercises.allGroups.length} 组 (◀ 滑动切换 ▶)',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF6C5CE7), fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
           // 1. Group Selector Tabs
           SizedBox(
-            height: 50,
+            height: 48,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
