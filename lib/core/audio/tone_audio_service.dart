@@ -56,7 +56,7 @@ class ToneAudioService {
       // 1. Configure AudioContext for Speaker output & Media category
       await AudioPlayer.global.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
+          isSpeakerphoneOn: false,
           stayAwake: true,
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.media,

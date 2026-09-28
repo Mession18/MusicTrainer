@@ -88,6 +88,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   bool _isPlaying = false;
   int _activeNoteIndex = 0;
   NoteInfo? _currentDetectedNote;
+  DateTime _lastDetectedPitchTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Real-time staff pitch trajectory and live note tracking
   final List<PitchTrajectoryPoint> _pitchTrajectory = [];
@@ -128,6 +129,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _loopEndIndex = math.min(8, _score.allNotes.length - 1);
     _toneService.preloadScoreNotes(_score);
     _resetPractice();
+
+    if (widget.initialMode != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isPlaying) {
+          _startPractice();
+        }
+      });
+    }
   }
 
   void _resetPractice() {
@@ -432,9 +441,19 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
 
-    setState(() {
-      _currentDetectedNote = detected;
-    });
+    final now = DateTime.now();
+    if (detected != null && detected.frequency >= 50) {
+      _lastDetectedPitchTime = now;
+      setState(() {
+        _currentDetectedNote = detected;
+      });
+    } else if (now.difference(_lastDetectedPitchTime).inMilliseconds > 450) {
+      if (_currentDetectedNote != null) {
+        setState(() {
+          _currentDetectedNote = null;
+        });
+      }
+    }
 
     if (_activeNoteIndex >= _score.allNotes.length) return;
     final targetNote = _score.allNotes[_activeNoteIndex];
@@ -809,7 +828,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ),
         ],
         selected: {_mode},
-        onSelectionChanged: (newSelection) {
+        onSelectionChanged: (newSelection) async {
+          final wasPlaying = _isPlaying;
           if (_isPlaying) _stopPractice();
           setState(() {
             _mode = newSelection.first;
@@ -817,6 +837,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
               _trackMode = CelloTrackMode.full;
             }
           });
+          if (wasPlaying) {
+            await _startPractice();
+          }
         },
       ),
     );
@@ -1170,6 +1193,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
       } else {
         badgeColor = const Color(0xFF3498DB);
         statusText = '↓ 偏低 ${detectedCents.toInt()} 音分';
+        guideText = '手指往琴身延伸 ▶';
+      }
+    } else if (target.isEvaluated && target.detectedCents != null) {
+      final c = target.detectedCents!;
+      if (target.evaluationStatus == PitchStatus.inTune) {
+        badgeColor = const Color(0xFF2ECC71);
+        statusText = '✓ 音准良好';
+        guideText = '保持当前手型';
+      } else if (c > 0) {
+        badgeColor = const Color(0xFFE67E22);
+        statusText = '↑ 偏高 +${c.toInt()} 音分';
+        guideText = '手指往琴枕微调 ◀';
+      } else {
+        badgeColor = const Color(0xFF3498DB);
+        statusText = '↓ 偏低 ${c.toInt()} 音分';
         guideText = '手指往琴身延伸 ▶';
       }
     }

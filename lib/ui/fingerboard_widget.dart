@@ -215,51 +215,99 @@ class CelloFingerboardPainter extends CustomPainter {
 
     // 6. Draw Real-time Detected Note Live Marker
     if (currentDetectedNote != null && currentDetectedNote!.frequency > 50) {
-      final detectedMidi = currentDetectedNote!.midiNote;
-      final recommended = FingerboardMapper.getRecommendedFingering(detectedMidi);
+      CelloFingering? activeFingering;
+      double centsDev = currentDetectedNote!.cents;
+      PitchStatus pitchStatus = currentDetectedNote!.status;
 
-      if (recommended != null) {
-        final detectedY = _getStringY(recommended.string);
-        // Include cents continuous displacement!
-        final continuousSemitones = recommended.semitonesFromNut + (currentDetectedNote!.cents / 100.0);
-        final detectedX = boardStart + _semitonesToX(continuousSemitones.clamp(0.0, 14.0), boardLength);
+      // If we have a target note, anchor the pitch feedback to the target note's string!
+      if (targetMidi != null && targetMidi! >= 36) {
+        activeFingering = FingerboardMapper.getRecommendedFingering(targetMidi!);
+        final evaluated = NoteConverter.evaluateAgainstTarget(
+          currentDetectedNote!.frequency,
+          targetMidi!,
+        );
+        centsDev = evaluated.cents;
+        pitchStatus = evaluated.status;
+      } else {
+        final detectedMidi = currentDetectedNote!.midiNote;
+        activeFingering = FingerboardMapper.getRecommendedFingering(detectedMidi);
+      }
+
+      if (activeFingering != null) {
+        final detectedY = _getStringY(activeFingering.string);
+        // Include cents continuous displacement along the fingerboard!
+        final continuousSemitones = activeFingering.semitonesFromNut + (centsDev / 100.0);
+        final detectedX = activeFingering.semitonesFromNut == 0 && centsDev.abs() < 15
+            ? boardStart - 4 // Open string
+            : boardStart + _semitonesToX(continuousSemitones.clamp(0.0, 16.0), boardLength);
 
         Color feedbackColor = const Color(0xFF2ECC71); // In tune
-        if (currentDetectedNote!.status == PitchStatus.sharp) {
-          feedbackColor = const Color(0xFFE67E22); // Orange
-        } else if (currentDetectedNote!.status == PitchStatus.flat) {
-          feedbackColor = const Color(0xFF3498DB); // Blue
+        if (pitchStatus == PitchStatus.sharp) {
+          feedbackColor = const Color(0xFFE67E22); // Orange / Sharp
+        } else if (pitchStatus == PitchStatus.flat) {
+          feedbackColor = const Color(0xFF3498DB); // Blue / Flat
         }
 
-        // Live detector ring
+        // Live detector pulsing ring
         final livePaint = Paint()
           ..color = feedbackColor
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3.0;
-        canvas.drawCircle(Offset(detectedX, detectedY), 12, livePaint);
+        canvas.drawCircle(Offset(detectedX, detectedY), 13, livePaint);
 
         // Center dot
         final centerPaint = Paint()..color = feedbackColor;
-        canvas.drawCircle(Offset(detectedX, detectedY), 4, centerPaint);
+        canvas.drawCircle(Offset(detectedX, detectedY), 4.5, centerPaint);
 
-        // Intonation correction arrow
-        if (currentDetectedNote!.status == PitchStatus.sharp) {
+        // Intonation correction arrow & cents deviation tag
+        if (pitchStatus == PitchStatus.sharp) {
           // Sharp -> slide left towards nut!
-          _drawSlideArrow(canvas, detectedX, detectedY - 18, isSlideLeft: true, color: feedbackColor);
-        } else if (currentDetectedNote!.status == PitchStatus.flat) {
+          _drawSlideArrow(
+            canvas,
+            detectedX,
+            detectedY - 18,
+            isSlideLeft: true,
+            color: feedbackColor,
+            text: '◀ 微退 +${centsDev.toInt()}c (偏高)',
+          );
+        } else if (pitchStatus == PitchStatus.flat) {
           // Flat -> slide right towards bridge!
-          _drawSlideArrow(canvas, detectedX, detectedY - 18, isSlideLeft: false, color: feedbackColor);
+          _drawSlideArrow(
+            canvas,
+            detectedX,
+            detectedY - 18,
+            isSlideLeft: false,
+            color: feedbackColor,
+            text: '微进 ${centsDev.toInt()}c (偏低) ▶',
+          );
+        } else {
+          // In tune
+          _drawSlideArrow(
+            canvas,
+            detectedX,
+            detectedY - 18,
+            isSlideLeft: false,
+            color: feedbackColor,
+            text: '✓ 音准标准',
+          );
         }
       }
     }
   }
 
-  void _drawSlideArrow(Canvas canvas, double x, double y, {required bool isSlideLeft, required Color color}) {
-    final text = isSlideLeft ? '◀ 指尖往上滑 (偏高)' : '指尖往下滑 (偏低) ▶';
+  void _drawSlideArrow(
+    Canvas canvas,
+    double x,
+    double y, {
+    required bool isSlideLeft,
+    required Color color,
+    String? text,
+  }) {
+    final displayText = text ?? (isSlideLeft ? '◀ 指尖微退 (偏高)' : '指尖微进 (偏低) ▶');
     final painter = TextPainter(
       text: TextSpan(
-        text: text,
-        style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold),
+        text: displayText,
+        style: TextStyle(color: color, fontSize: 9.5, fontWeight: FontWeight.bold),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

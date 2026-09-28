@@ -78,7 +78,7 @@ class AudioRecorderService {
         }
       }
 
-      // Start 44.1kHz mono PCM 16-bit stream
+      // Start 44.1kHz mono PCM 16-bit stream with direct mic source and no ducking
       final recordStream = await _recorder.startStream(
         const RecordConfig(
           encoder: AudioEncoder.pcm16bits,
@@ -87,6 +87,12 @@ class AudioRecorderService {
           autoGain: false,
           echoCancel: false,
           noiseSuppress: false,
+          androidConfig: AndroidRecordConfig(
+            audioSource: AndroidAudioSource.mic,
+            manageBluetooth: false,
+            muteAudio: false,
+            audioManagerMode: AudioManagerMode.modeNormal,
+          ),
         ),
       );
 
@@ -141,7 +147,7 @@ class AudioRecorderService {
   void _analyzeBuffer() {
     final result = _pitchDetector.getPitch(_pcmBuffer);
 
-    if (result != null && result.clarity >= 0.70) {
+    if (result != null && result.clarity >= 0.50) {
       final noteInfo = NoteConverter.frequencyToNote(
         result.pitch,
         a4: referenceA4,
