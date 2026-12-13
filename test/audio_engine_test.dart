@@ -1,3 +1,4 @@
+import 'package:cello_practice/core/audio/cello_bank.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -53,11 +54,13 @@ double _rms(Int16List samples, int start, int duration) {
 }
 
 void main() {
+  final bank = CelloBank.decode(File(CelloBank.asset).readAsBytesSync());
   test('A–B cycles share continuous PCM and map back to the written beat', () {
     final score = _score([
       ScoreMeasure(number: 1, notes: [_note(0, 0, 4)]),
     ]);
     final clip = ScoreWave(
+      cello: bank,
       score: score,
       tempoBpm: 60,
       includeMelody: true,
@@ -94,6 +97,7 @@ void main() {
       ),
     ]);
     final clip = ScoreWave(
+      cello: bank,
       score: score,
       tempoBpm: 90,
       sampleRate: 24000,
@@ -145,6 +149,7 @@ void main() {
       ),
     ]);
     final clip = ScoreWave(
+      cello: bank,
       score: score,
       tempoBpm: 60,
       sampleRate: 24000,
@@ -190,6 +195,7 @@ void main() {
   test('a long tone sustains until release and fades to digital silence', () {
     final pcm = _pcm(
       ToneAudioService.generateToneWav(
+        cello: bank,
         frequency: 220,
         durationSeconds: 5,
         sampleRate: 22050,
@@ -215,6 +221,7 @@ void main() {
       const beat = rate ~/ 2;
       final pcm = _pcm(
         ToneAudioService.generateScoreWav(
+          cello: bank,
           score: score,
           tempoBpm: 120,
           sampleRate: rate,
@@ -243,7 +250,9 @@ void main() {
     final score = _score([
       ScoreMeasure(number: 1, notes: [_note(1, 0, 1), _note(2, 1, 1)]),
     ]);
-    final pcm = _pcm(ToneAudioService.generateScoreWav(score: score));
+    final pcm = _pcm(
+      ToneAudioService.generateScoreWav(cello: bank, score: score),
+    );
     final sustain = _rms(pcm, 16000, 1000);
     final change = _rms(pcm, 22050 + 65, 100);
     expect(change, inExclusiveRange(sustain * 0.15, sustain * 0.8));
@@ -268,6 +277,7 @@ void main() {
     ]);
     final pcm = _pcm(
       ToneAudioService.generateScoreWav(
+        cello: bank,
         score: score,
         tempoBpm: 60,
         sampleRate: 22050,
@@ -290,6 +300,7 @@ void main() {
       for (final technique in CelloBowingPedagogy.techniques) {
         final pcm = _pcm(
           ToneAudioService.generatePhraseWav(
+            cello: bank,
             notes: technique.phraseNotes,
             articulationType: technique.articulationType,
           ),
@@ -331,6 +342,7 @@ void main() {
         ScoreMeasure(number: 1, notes: [_note(1, 0, 2)]),
       ]);
       final track = ScoreWave(
+        cello: bank,
         score: score,
         tempoBpm: 79.5,
         includeMetronome: true,
@@ -350,6 +362,7 @@ void main() {
       expect(files.first.path, files.last.path);
       final fromDisk = await files.first.readAsBytes();
       final reference = ToneAudioService.generateScoreWav(
+        cello: bank,
         score: score,
         tempoBpm: 79.5,
         includeMetronome: true,

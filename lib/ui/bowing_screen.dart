@@ -193,7 +193,7 @@ class _BowingScreenState extends State<BowingScreen>
               ),
               SizedBox(height: 8),
               Text(
-                '弓速、重量和弓毛接触琴弦的位置都会改变音色。下面的合成示范方便你比较音色明暗。',
+                '弓速、重量和弓毛接触琴弦的位置都会改变音色。这里用大提琴实录单音模拟不同发音点的明暗变化。',
                 style: TextStyle(
                   color: Colors.white70,
                   fontSize: 13,
@@ -800,6 +800,11 @@ class _BowingScreenState extends State<BowingScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        const Text(
+          '试听乐句由大提琴实录单音拼接而成，模拟不同弓法的起音和连断。',
+          style: TextStyle(color: Color(0xff496657), height: 1.5),
+        ),
+        const SizedBox(height: 10),
         // Category Filter Chips
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,

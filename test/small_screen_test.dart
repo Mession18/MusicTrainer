@@ -8,6 +8,7 @@ import 'package:cello_practice/ui/bowing_screen.dart';
 import 'package:cello_practice/ui/fingerboard_widget.dart';
 import 'package:cello_practice/ui/position_screen.dart';
 import 'package:cello_practice/ui/practice_screen.dart';
+import 'package:cello_practice/ui/practice_settings.dart';
 import 'package:cello_practice/ui/tuner_view.dart';
 import 'package:cello_practice/ui/warmup_screen.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,24 @@ void _screen(WidgetTester tester, Size size, double scale) {
 }
 
 void main() {
+  test(
+    'section practice retains the demonstration style and recording options',
+    () {
+      const options = PracticeOptions(
+        bpm: 80,
+        start: 0,
+        end: 9,
+        expressive: false,
+        replay: true,
+        trajectory: true,
+      );
+      final section = options.section(1, 6, 60);
+      expect(section.expressive, isFalse);
+      expect(section.replay, isTrue);
+      expect(section.trajectory, isTrue);
+    },
+  );
+
   for (final size in [
     const Size(320, 568),
     const Size(390, 844),
@@ -38,6 +57,7 @@ void main() {
       expect(find.text('开始').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('速度、伴音与 A–B 循环'));
       await tester.pumpAndSettle();
+      expect(find.text('示范音色'), findsNothing);
       await tester.ensureVisible(find.text('0.75×'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('0.75×'));
@@ -48,6 +68,51 @@ void main() {
         find.text('${(score.tempoBpm * .75).round()} BPM'),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('demonstration style survives mode changes at $size', (
+      tester,
+    ) async {
+      _screen(tester, size, 1.35);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PracticeScreen(initialScore: SampleScores.openStringsWarmup),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> openMode(String label) async {
+        await tester.tap(find.widgetWithText(TextButton, label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('速度、伴音与 A–B 循环'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> save() async {
+        await tester.tap(find.text('应用设置'));
+        await tester.pumpAndSettle();
+      }
+
+      final natural = find.widgetWithText(ChoiceChip, '自然演奏');
+      final steady = find.widgetWithText(ChoiceChip, '平稳示范');
+      await openMode('听示范');
+      expect(tester.widget<ChoiceChip>(natural).selected, isTrue);
+      await tester.ensureVisible(steady);
+      await tester.pumpAndSettle();
+      await tester.tap(steady);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('不额外添加揉弦'), findsOneWidget);
+      await save();
+      for (final mode in ['逐音练', '跟节拍']) {
+        await openMode(mode);
+        expect(steady, findsNothing);
+        expect(natural, findsNothing);
+        await save();
+      }
+      await openMode('听示范');
+      expect(tester.widget<ChoiceChip>(steady).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(natural).selected, isFalse);
+      await save();
       expect(tester.takeException(), isNull);
     });
   }

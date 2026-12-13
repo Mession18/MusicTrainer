@@ -1,6 +1,6 @@
 # MusicTrainer · 大提琴练琴房
 
-[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v1.1.0（构建号 2） · [MIT 许可证](LICENSE)
+[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v1.2.0（构建号 3） · [开发计划](docs/roadmap.md) · [代码许可证](LICENSE)
 
 用手机练习大提琴单音。可以先听一遍旋律，再逐音找准指位，最后跟着节拍完整拉一段。练习报告会统计偏高、偏低和未识别的音符数量，并在发现音准偏差时提示需要慢练的小节。
 
@@ -21,11 +21,19 @@
 
 | 模式 | 练习方法 |
 | --- | --- |
-| 听示范 | 听合成琴声，跟着光标读谱，无需开启麦克风。 |
+| 听示范 | 用大提琴实录单音演奏谱面。点右上角设置切换「自然演奏」和「平稳示范」，无需麦克风。 |
 | 逐音练 | 音高稳定后再进入下一音。遇到连续同音时先收音，再重新起弓。 |
 | 跟节拍 | 四拍预备后按设定速度演奏。默认仅开节拍器，也可选静音、仅琴声或琴声与节拍。 |
 
 练后可从报告回到难点小节，以原速的 75% 补练。「成长」里能查看时长和练习记录，「今日」可继续上次练习。
+
+## 大提琴音色
+
+[试听《天鹅》教学节选](https://github.com/Mession18/MusicTrainer/releases/download/v1.2.0/MusicTrainer-Cello-Swan.mp3) · [新旧音色对比](https://github.com/Mession18/MusicTrainer/releases/download/v1.2.0/MusicTrainer-Cello-AB.mp3)
+
+「自然演奏」保留录音中的运弓质感，按乐句变化力度，部分按指长音带轻微揉弦。「平稳示范」更适合听辨音高。跟节拍伴音、单音试听与调音参考也采用平稳音色。
+
+随包提供 68 条处理过的 [Karoryfer × bigcat cello](https://shop.karoryfer.com/pages/free-karoryfer-x-bigcat-cello) 弓弦采样，演奏者为 Kamila Borowiak。音源按 [CC0 1.0](https://github.com/sfzinstruments/karoryfer-bigcat.cello/blob/v1.001/LICENSE) 发布。乐曲和弓法示范由应用按谱拼接，保留变速、跳转与循环能力。详见[音源说明与构建方法](docs/cello-samples.md)。
 
 ## 音频与隐私
 

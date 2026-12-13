@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
+import 'cello_bank.dart';
 
 import '../cello/bowing_techniques.dart';
 import '../score/score_model.dart';
@@ -99,89 +101,56 @@ class ToneAudioService {
     return ByteData.sublistView(bytes);
   }
 
-  static double _softSaturate(double x) {
-    if (x.isNaN || x.isInfinite) return 0.0;
-    if (x > 3.0) return 0.995;
-    if (x < -3.0) return -0.995;
-    final e2 = math.exp(2.0 * x);
-    return (e2 - 1.0) / (e2 + 1.0);
+  Future<CelloBank>? _loading;
+  Future<CelloBank> _instrument() => _loading ??= _loadBank();
+
+  Future<CelloBank> _loadBank() async {
+    try {
+      final asset = await rootBundle.load(CelloBank.asset);
+      return CelloBank.decode(Uint8List.sublistView(asset));
+    } catch (_) {
+      _loading = null;
+      rethrow;
+    }
   }
 
-  /// Synthesizes a 16-bit PCM Mono WAV buffer in memory with warm cello string harmonics.
+  static Uint8List _finish(Float32List mix, int rate, int guard) {
+    final wave = _wave(mix.length + guard, rate);
+    for (var i = 0; i < mix.length; i++) {
+      final x = mix[i];
+      final value = x / math.sqrt(1 + x * x);
+      wave.setInt16(44 + 2 * i, (value * 32000).round(), Endian.little);
+    }
+    return wave.buffer.asUint8List();
+  }
+
+  /// Keep the recorded attack and a steady pitch for reference notes.
   static Uint8List generateToneWav({
+    required CelloBank cello,
     required double frequency,
     required double durationSeconds,
-    int sampleRate = 22050,
-    double volume = 0.85,
-    double brightness = 0.6,
+    int sampleRate = scoreSampleRate,
+    double volume = .90,
+    double brightness = .6,
   }) {
-    if (sampleRate <= 0 ||
-        !durationSeconds.isFinite ||
-        durationSeconds <= 0 ||
-        !frequency.isFinite ||
-        frequency <= 0) {
-      throw ArgumentError('音高、采样率和时长必须为正数');
+    if (!durationSeconds.isFinite || durationSeconds <= 0 || sampleRate <= 0) {
+      throw ArgumentError('采样率和时长必须为正数');
     }
-    final int numSamples = math.max(1, (sampleRate * durationSeconds).round());
-    // 250 samples (~11.3ms) of pure zero-padding silence at the tail
-    const int padSamples = 250;
-    final int totalSamples = numSamples + padSamples;
-    final byteData = _wave(totalSamples, sampleRate);
-    final double attackDuration = math.min(0.025, durationSeconds * 0.12);
-    final double releaseDuration = math.min(0.065, durationSeconds * 0.22);
-    final int attackSamples = math.max(
-      1,
-      (sampleRate * attackDuration).round(),
-    );
-    final int releaseSamples = math.max(
-      1,
-      (sampleRate * releaseDuration).round(),
-    );
-    final int releaseStart = numSamples - releaseSamples;
-
-    final double b = brightness.clamp(0.05, 1.2);
-    final double w2 = 0.35 + 0.35 * b;
-    final double w3 = 0.18 + 0.30 * b;
-    final double w4 = 0.08 + 0.22 * b;
-    final double w5 = 0.03 + 0.12 * b;
-    final double totalNorm = 1.0 + w2 + w3 + w4 + w5;
-
-    for (int i = 0; i < numSamples; i++) {
-      if (i == 0 || i >= numSamples - 1) {
-        byteData.setInt16(44 + i * 2, 0, Endian.little);
-        continue;
-      }
-
-      final double t = i / sampleRate;
-
-      // Smooth Hann Envelope (S-curve, 0 initial derivative, zero click/pop)
-      double env = 1.0;
-      if (i < attackSamples) {
-        env = 0.5 * (1.0 - math.cos(math.pi * i / attackSamples));
-      } else if (i >= releaseStart) {
-        final relIdx = i - releaseStart;
-        final progress = (relIdx / releaseSamples).clamp(0.0, 1.0);
-        env = 0.92 * 0.5 * (1.0 + math.cos(math.pi * progress));
-      } else {
-        final progress =
-            (i - attackSamples) / math.max(1, (releaseStart - attackSamples));
-        env = 1.0 - 0.08 * progress;
-      }
-
-      // Cello acoustic harmonic overtone profile
-      final double s1 = math.sin(2 * math.pi * frequency * t);
-      final double s2 = w2 * math.sin(4 * math.pi * frequency * t);
-      final double s3 = w3 * math.sin(6 * math.pi * frequency * t);
-      final double s4 = w4 * math.sin(8 * math.pi * frequency * t);
-      final double s5 = w5 * math.sin(10 * math.pi * frequency * t);
-      final double wave = (s1 + s2 + s3 + s4 + s5) / totalNorm * env * volume;
-
-      final double saturated = _softSaturate(wave * 1.08);
-      final int sampleInt16 = (saturated * 32760).round();
-      byteData.setInt16(44 + i * 2, sampleInt16, Endian.little);
-    }
-
-    return byteData.buffer.asUint8List();
+    final frames = math.max(1, (durationSeconds * sampleRate).round());
+    final mix = Float32List(frames);
+    cello
+        .stroke(
+          frequency: frequency,
+          rate: sampleRate,
+          frames: frames,
+          variant: 0,
+          gain: volume,
+          brightness: brightness,
+          attack: math.min((sampleRate * .012).round(), frames ~/ 4),
+          release: math.min((sampleRate * .110).round(), frames ~/ 3),
+        )
+        .mix(mix, 0);
+    return _finish(mix, sampleRate, 250);
   }
 
   /// Synthesizes a warm, gentle acoustic woodblock metronome click (温润机械木质节拍音)
@@ -228,297 +197,107 @@ class ToneAudioService {
     return byteData.buffer.asUint8List();
   }
 
-  /// Bowing demonstrations use per-stroke envelopes and a continuous phase
-  /// on slurred passages.
+  /// A small articulated phrase, using alternate takes of the same instrument.
+  /// Its timing comes from cumulative durations so the last stroke never drifts.
   static Uint8List generatePhraseWav({
+    required CelloBank cello,
     required List<BowingPhraseNote> notes,
     required String articulationType,
-    int sampleRate = 22050,
+    int sampleRate = scoreSampleRate,
   }) {
-    if (notes.isEmpty) {
-      throw ArgumentError('空乐句');
+    if (notes.isEmpty || sampleRate <= 0) throw ArgumentError('无效的乐句');
+    final seconds = notes.fold<double>(0, (s, n) => s + n.durationSeconds);
+    final mix = Float32List((seconds * sampleRate).round());
+    final connected = articulationType == 'legato';
+    final bounced =
+        articulationType == 'sautille' || articulationType == 'spiccato';
+    final accent = articulationType == 'martele';
+    final tremolo = articulationType == 'tremolo';
+    double time = 0;
+    int start = 0, previousTail = 0;
+    for (int i = 0; i < notes.length; i++) {
+      final note = notes[i];
+      time += note.durationSeconds;
+      final stop = (time * sampleRate).round();
+      final step = stop - start;
+      if (step < 1) throw ArgumentError('无效的乐句时值');
+      final last = i == notes.length - 1;
+      final tail = connected && !last
+          ? math.min(
+              (.078 * sampleRate).round(),
+              (notes[i + 1].durationSeconds * sampleRate / 3).round(),
+            )
+          : 0;
+      final fraction = switch (articulationType) {
+        'martele' => .67,
+        'spiccato' => .73,
+        'sautille' => .82,
+        'detache' => .96,
+        'crossing' => .98,
+        _ => 1.0,
+      };
+      final count = math.max(1, (step * fraction).round()) + tail;
+      final short = bounced || accent || tremolo;
+      final attack = previousTail > 0
+          ? previousTail
+          : math.min(count ~/ 4, (sampleRate * (short ? .003 : .014)).round());
+      final release = tail > 0
+          ? tail
+          : math.min(
+              count ~/ 3,
+              (sampleRate *
+                      (tremolo
+                          ? .004
+                          : bounced
+                          ? .019
+                          : accent
+                          ? .038
+                          : .075))
+                  .round(),
+            );
+      void add(double hz, double gain, int take) {
+        cello
+            .stroke(
+              frequency: hz,
+              rate: sampleRate,
+              frames: count,
+              variant: take,
+              gain: gain * (note.volume / .85).clamp(0, 1.2),
+              attack: attack,
+              release: release,
+              legato: previousTail > 0,
+              short: short,
+              swell: connected,
+              vibrato: connected && hz > 221,
+            )
+            .mix(mix, start);
+      }
+
+      if (note.secondFrequency case final double second) {
+        add(note.frequency, .64, i);
+        add(second, .64, i + 1);
+      } else {
+        add(
+          note.frequency,
+          accent
+              ? 1.10
+              : tremolo
+              ? .80 + .20 * i / notes.length
+              : .94,
+          i,
+        );
+      }
+      previousTail = tail;
+      start = stop;
     }
-
-    double totalDuration = 0.0;
-    for (final n in notes) {
-      totalDuration += n.durationSeconds;
-    }
-
-    final int numSamples = math.max(1, (sampleRate * totalDuration).round());
-    const int padSamples = 300;
-    final int totalSamples = numSamples + padSamples;
-    final byteData = _wave(totalSamples, sampleRate);
-    final Float64List buffer = Float64List(totalSamples);
-
-    if (articulationType == 'legato') {
-      // LEGATO: continuous line with portamento transitions
-      double phase = 0.0;
-      final double totalPhraseDuration = notes.fold(
-        0.0,
-        (sum, n) => sum + n.durationSeconds,
-      );
-      final int totalPhraseSamples = (sampleRate * totalPhraseDuration).round();
-
-      for (int i = 0; i < totalPhraseSamples && i < numSamples; i++) {
-        final double t = i / sampleRate;
-
-        double accumulated = 0.0;
-        int noteIdx = 0;
-        double noteLocalTime = 0.0;
-
-        for (int k = 0; k < notes.length; k++) {
-          if (t < accumulated + notes[k].durationSeconds ||
-              k == notes.length - 1) {
-            noteIdx = k;
-            noteLocalTime = t - accumulated;
-            break;
-          }
-          accumulated += notes[k].durationSeconds;
-        }
-
-        final currentNote = notes[noteIdx];
-        double currentFreq = currentNote.frequency;
-
-        const double transTime = 0.045;
-        if (noteIdx < notes.length - 1 &&
-            noteLocalTime > currentNote.durationSeconds - transTime) {
-          final nextNote = notes[noteIdx + 1];
-          final progress =
-              (noteLocalTime - (currentNote.durationSeconds - transTime)) /
-              transTime;
-          final blend = 0.5 * (1.0 - math.cos(math.pi * progress));
-          currentFreq =
-              currentNote.frequency +
-              (nextNote.frequency - currentNote.frequency) * blend;
-        }
-
-        final double vib = 1.0 + 0.014 * math.sin(2 * math.pi * 5.2 * t);
-        final double effectiveFreq = currentFreq * vib;
-
-        phase += 2 * math.pi * effectiveFreq / sampleRate;
-
-        double env = 1.0;
-        const double attackS = 0.07;
-        const double releaseS = 0.12;
-        if (t < attackS) {
-          env = 0.5 * (1.0 - math.cos(math.pi * t / attackS));
-        } else if (t > totalPhraseDuration - releaseS) {
-          final rel = (totalPhraseDuration - t) / releaseS;
-          env = 0.5 * (1.0 - math.cos(math.pi * rel.clamp(0.0, 1.0)));
-        }
-
-        final double s1 = math.sin(phase);
-        final double s2 = 0.50 * math.sin(2 * phase);
-        final double s3 = 0.28 * math.sin(3 * phase);
-        final double s4 = 0.12 * math.sin(4 * phase);
-        final double raw = (s1 + s2 + s3 + s4) / 1.90 * env * 0.95;
-        buffer[i] = _softSaturate(raw);
-      }
-    } else if (articulationType == 'martele') {
-      int currentSampleOffset = 0;
-      for (final note in notes) {
-        final double playDuration = note.durationSeconds * 0.58;
-        final double restDuration = note.durationSeconds * 0.42;
-        final int playSamples = (sampleRate * playDuration).round();
-        final int restSamples = (sampleRate * restDuration).round();
-
-        for (
-          int i = 0;
-          i < playSamples && (currentSampleOffset + i) < numSamples;
-          i++
-        ) {
-          final double t = i / sampleRate;
-          double env = 1.0;
-          if (t < 0.012) {
-            env = 1.35 * (t / 0.012);
-          } else {
-            env = 1.35 * math.exp(-(t - 0.012) * 8.5);
-          }
-          if (i >= playSamples - 150) {
-            env *= (playSamples - 1 - i) / 150.0;
-          }
-
-          final double s1 = math.sin(2 * math.pi * note.frequency * t);
-          final double s2 = 0.65 * math.sin(4 * math.pi * note.frequency * t);
-          final double s3 = 0.35 * math.sin(6 * math.pi * note.frequency * t);
-          final double raw = (s1 + s2 + s3) / 2.0 * env * 0.92;
-          buffer[currentSampleOffset + i] = _softSaturate(raw);
-        }
-        currentSampleOffset += playSamples + restSamples;
-      }
-    } else if (articulationType == 'spiccato' ||
-        articulationType == 'sautille') {
-      int currentSampleOffset = 0;
-      for (final note in notes) {
-        // Fit the attack and release inside the written note; adding a
-        // fixed air gap to each short stroke drifts against the beat.
-        final stepSamples = (sampleRate * note.durationSeconds).round();
-        final bounceSamples = math.min(
-          (sampleRate * 0.095).round(),
-          (stepSamples * 0.8).round(),
-        );
-        final ramp = math.max(
-          1,
-          math.min(bounceSamples ~/ 3, (sampleRate * 0.005).round()),
-        );
-        for (
-          int i = 0;
-          i < bounceSamples && (currentSampleOffset + i) < numSamples;
-          i++
-        ) {
-          final double t = i / sampleRate;
-          final double x = (t - 0.025) / 0.035;
-          final edge = math.min(i, bounceSamples - 1 - i);
-          final env =
-              math.exp(-x * x) *
-              (edge >= ramp
-                  ? 1.0
-                  : 0.5 - 0.5 * math.cos(math.pi * edge / ramp));
-
-          final double s1 = math.sin(2 * math.pi * note.frequency * t);
-          final double s2 = 0.45 * math.sin(4 * math.pi * note.frequency * t);
-          final double s3 = 0.20 * math.sin(6 * math.pi * note.frequency * t);
-          final double raw = (s1 + s2 + s3) / 1.65 * env * 0.90;
-          buffer[currentSampleOffset + i] = _softSaturate(raw);
-        }
-        currentSampleOffset += stepSamples;
-      }
-    } else if (articulationType == 'doubleStop') {
-      int currentSampleOffset = 0;
-      double phase1 = 0.0;
-      double phase2 = 0.0;
-
-      for (final note in notes) {
-        final int noteSamples = (sampleRate * note.durationSeconds).round();
-        final double freq1 = note.frequency;
-        final double freq2 = note.secondFrequency ?? note.frequency;
-        final fadeSamples = math.min(
-          noteSamples ~/ 2,
-          (sampleRate * 0.045).round(),
-        );
-
-        for (
-          int i = 0;
-          i < noteSamples && (currentSampleOffset + i) < numSamples;
-          i++
-        ) {
-          double env = 1.0;
-          if (i < fadeSamples) {
-            env = 0.5 * (1.0 - math.cos(math.pi * i / fadeSamples));
-          } else if (i >= noteSamples - fadeSamples) {
-            final relIdx = (noteSamples - 1 - i).clamp(0, fadeSamples);
-            env = 0.5 * (1.0 - math.cos(math.pi * relIdx / fadeSamples));
-          }
-
-          phase1 += 2 * math.pi * freq1 / sampleRate;
-          phase2 += 2 * math.pi * freq2 / sampleRate;
-
-          final double tone1 = (math.sin(phase1) + 0.45 * math.sin(2 * phase1));
-          final double tone2 = (math.sin(phase2) + 0.45 * math.sin(2 * phase2));
-          // Full acoustic presence: both strings saturated without digital clipping
-          final double mixed = (tone1 * 0.72 + tone2 * 0.72) / 1.45 * env;
-          buffer[currentSampleOffset + i] = _softSaturate(mixed * 1.15);
-        }
-        currentSampleOffset += noteSamples;
-      }
-    } else if (articulationType == 'tremolo') {
-      // TREMOLO: Continuous phase accumulator across all strokes eliminates phase clicks and buzz!
-      int currentSampleOffset = 0;
-      double phase = 0.0;
-
-      for (int stroke = 0; stroke < notes.length; stroke++) {
-        final note = notes[stroke];
-        final int strokeSamples = (sampleRate * note.durationSeconds).round();
-        final strokeFade = math.min(
-          strokeSamples ~/ 2,
-          (sampleRate * 0.007).round(),
-        );
-        final bool isDownStroke = stroke % 2 == 0;
-        final double dynamicFactor = 0.90 + 0.10 * (stroke / notes.length);
-
-        for (
-          int i = 0;
-          i < strokeSamples && (currentSampleOffset + i) < numSamples;
-          i++
-        ) {
-          double env = dynamicFactor;
-          if (i < strokeFade) {
-            env *= 0.5 * (1.0 - math.cos(math.pi * i / strokeFade));
-          } else if (i >= strokeSamples - strokeFade) {
-            final relIdx = strokeSamples - 1 - i;
-            env *= 0.5 * (1.0 - math.cos(math.pi * relIdx / strokeFade));
-          }
-
-          phase += 2 * math.pi * note.frequency / sampleRate;
-          if (phase > 2000 * math.pi) phase -= 2000 * math.pi;
-
-          final double strokeAccent = isDownStroke ? 1.08 : 0.94;
-          final double s1 = math.sin(phase);
-          final double s2 = 0.48 * math.sin(2 * phase);
-          final double s3 = 0.22 * math.sin(3 * phase);
-          final double rawStroke = (s1 + s2 + s3) / 1.70 * env * strokeAccent;
-          buffer[currentSampleOffset + i] = _softSaturate(rawStroke * 1.15);
-        }
-        currentSampleOffset += strokeSamples;
-      }
-    } else {
-      // DÉTACHÉ / STRING CROSSING / SAUTILLÉ
-      int currentSampleOffset = 0;
-      double phase = 0.0;
-      for (final note in notes) {
-        final int noteSamples = (sampleRate * note.durationSeconds).round();
-        final double freq = note.frequency;
-        final int attSamples = math.max(
-          1,
-          (sampleRate * math.min(0.035, note.durationSeconds * 0.12)).round(),
-        );
-        final int relSamples = math.max(
-          1,
-          (sampleRate * math.min(0.050, note.durationSeconds * 0.18)).round(),
-        );
-        final int relStart = noteSamples - relSamples;
-
-        for (
-          int i = 0;
-          i < noteSamples && (currentSampleOffset + i) < numSamples;
-          i++
-        ) {
-          double env = 1.0;
-          if (i < attSamples) {
-            env = 0.5 * (1.0 - math.cos(math.pi * i / attSamples));
-          } else if (i >= relStart) {
-            final relIdx = noteSamples - 1 - i;
-            env = 0.5 * (1.0 - math.cos(math.pi * relIdx / relSamples));
-          }
-
-          phase += 2 * math.pi * freq / sampleRate;
-          final double s1 = math.sin(phase);
-          final double s2 = 0.50 * math.sin(2 * phase);
-          final double s3 = 0.25 * math.sin(3 * phase);
-          final double raw = (s1 + s2 + s3) / 1.75 * env * 0.92;
-          buffer[currentSampleOffset + i] = _softSaturate(raw);
-        }
-        currentSampleOffset += noteSamples;
-      }
-    }
-
-    // Convert float buffer to 16-bit PCM with boundary zero-clamps
-    for (int i = 0; i < numSamples; i++) {
-      if (i == 0 || i == numSamples - 1) {
-        byteData.setInt16(44 + i * 2, 0, Endian.little);
-        continue;
-      }
-      final double clamped = buffer[i].clamp(-0.999, 0.999);
-      final int sampleInt16 = (clamped * 32760).round();
-      byteData.setInt16(44 + i * 2, sampleInt16, Endian.little);
-    }
-
-    return byteData.buffer.asUint8List();
+    return _finish(mix, sampleRate, 300);
   }
 
   /// Public synchronous synthesis for inspection/export. Playback uses the
   /// same renderer with bounded, streamed writes on a background isolate.
   static Uint8List generateScoreWav({
+    CelloBank? cello,
+    bool expressive = false,
     required MusicalScore score,
     double tempoBpm = 60.0,
     int sampleRate = 22050,
@@ -529,6 +308,8 @@ class ToneAudioService {
     final output = BytesBuilder(copy: false);
     final wave = ScoreWave(
       score: score,
+      cello: cello,
+      expressive: expressive,
       tempoBpm: tempoBpm,
       sampleRate: sampleRate,
       volume: volume,
@@ -549,8 +330,14 @@ class ToneAudioService {
     int startIndex,
     int? endIndex,
     bool loop,
-  ) {
+    bool expressive,
+  ) async {
+    if (score.allNotes.isEmpty) throw ArgumentError('无法播放空谱');
+    // Do not touch the sample asset for silent or click-only practice.
+    final cello = includeMelody ? await _instrument() : null;
     final wave = ScoreWave(
+      cello: cello,
+      expressive: expressive,
       score: score,
       tempoBpm: tempoBpm,
       startIndex: startIndex,
@@ -570,6 +357,7 @@ class ToneAudioService {
       startIndex,
       endIndex,
       loop,
+      expressive,
     );
     return _scores.get(key, wave.chunks);
   }
@@ -584,6 +372,7 @@ class ToneAudioService {
     int startIndex = 0,
     int? endIndex,
     bool loop = false,
+    bool expressive = false,
   }) async {
     await _scoreFile(
       score,
@@ -593,6 +382,7 @@ class ToneAudioService {
       startIndex,
       endIndex,
       loop,
+      expressive,
     );
   }
 
@@ -603,6 +393,7 @@ class ToneAudioService {
     int startIndex = 0,
     int? endIndex,
     bool loop = false,
+    bool expressive = false,
     bool includeMelody = true,
     bool includeMetronome = false,
     double volume = 0.95,
@@ -618,6 +409,7 @@ class ToneAudioService {
         startIndex,
         endIndex,
         loop,
+        expressive,
       ),
       volume: volume,
       startMs: startPositionMs,
@@ -645,12 +437,14 @@ class ToneAudioService {
   // Static factories keep callbacks sent to the isolate free of platform
   // channels, plugin objects and the service's stream controllers.
   static Iterable<Uint8List> Function() _toneRenderer(
+    CelloBank cello,
     double frequency,
     double duration,
     double brightness,
   ) =>
       () => [
         generateToneWav(
+          cello: cello,
           frequency: frequency,
           durationSeconds: duration,
           brightness: brightness,
@@ -665,7 +459,11 @@ class ToneAudioService {
       if (note.isRest || note.midi <= 0) continue;
       final hz = NoteConverter.midiToFrequency(note.midi);
       try {
-        await _tones.get((hz, 0.8, 0.6), _toneRenderer(hz, 0.8, 0.6));
+        await _tones.get((
+          hz,
+          0.8,
+          0.6,
+        ), _toneRenderer(await _instrument(), hz, 0.8, 0.6));
       } catch (error) {
         // Optional optimization. A real playback request will retry.
         debugPrint('Reference tone preloading failed: $error');
@@ -682,18 +480,27 @@ class ToneAudioService {
   }) async {
     if (!isAudioEnabled || frequency <= 0 || durationSeconds <= 0) return;
     _lastError = null;
-    final render = _toneRenderer(frequency, durationSeconds, brightness);
     await _preview.play(
-      () => _tones.get((frequency, durationSeconds, brightness), render),
+      () async => _tones.get(
+        (frequency, durationSeconds, brightness),
+        _toneRenderer(
+          await _instrument(),
+          frequency,
+          durationSeconds,
+          brightness,
+        ),
+      ),
       volume: volume,
     );
   }
 
   static Iterable<Uint8List> Function() _phraseRenderer(
+    CelloBank cello,
     BowingTechnique technique,
   ) =>
       () => [
         generatePhraseWav(
+          cello: cello,
           notes: technique.phraseNotes,
           articulationType: technique.articulationType,
         ),
@@ -702,8 +509,13 @@ class ToneAudioService {
   Future<void> playBowingPhrase(BowingTechnique technique) async {
     if (!isAudioEnabled) return;
     _lastError = null;
-    final render = _phraseRenderer(technique);
-    await _preview.play(() => _tones.get(technique, render), volume: 0.92);
+    await _preview.play(
+      () async => _tones.get(
+        technique,
+        _phraseRenderer(await _instrument(), technique),
+      ),
+      volume: 0.92,
+    );
   }
 
   static Iterable<Uint8List> Function() _clickRenderer(bool strong) =>

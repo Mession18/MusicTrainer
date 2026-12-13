@@ -41,7 +41,7 @@ class PracticeScreen extends StatefulWidget {
   State<PracticeScreen> createState() => _PracticeScreenState();
 }
 
-enum _Phase { ready, preparing, countIn, playing, paused }
+enum _Phase { ready, preparing, countIn, playing, paused, demoEnded }
 
 class _PracticeScreenState extends State<PracticeScreen>
     with AudioPage<PracticeScreen> {
@@ -205,6 +205,7 @@ class _PracticeScreenState extends State<PracticeScreen>
             startIndex: options.start,
             endIndex: options.end,
             loop: options.loop,
+            expressive: demo && options.expressive,
             includeMelody: melody,
             includeMetronome: click,
           ),
@@ -247,6 +248,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     startIndex: options.start,
     endIndex: options.end,
     loop: options.loop,
+    expressive: demo && options.expressive,
     startPositionMs: offsetMs,
     includeMelody: melody,
     includeMetronome: click,
@@ -390,6 +392,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (live && !repeat) _finalizeNote();
     setState(() {
       if (repeat) _clearRound(repeat: true);
+      if (phase == _Phase.demoEnded) phase = _Phase.ready;
       _move(i, keepHeld: repeat && wait);
     });
     _bookmark();
@@ -428,26 +431,12 @@ class _PracticeScreenState extends State<PracticeScreen>
       return;
     }
     _stop();
-    setState(() => phase = _Phase.ready);
+    setState(() => phase = demo ? _Phase.demoEnded : _Phase.ready);
     index = options.start;
     beat = target.startBeat;
     _bookmark();
     if (demo) {
       _clearRound();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('示范结束'),
-          action: SnackBarAction(
-            label: '跟节拍',
-            onPressed: () {
-              if (mounted) {
-                _changeMode(PracticeMode.tempoFollow);
-                _start();
-              }
-            },
-          ),
-        ),
-      );
       return;
     }
     final report = _recordRound();
@@ -748,8 +737,12 @@ class _PracticeScreenState extends State<PracticeScreen>
       _Phase.preparing => ('准备中…', '正在准备音频'),
       _Phase.countIn => ('预备　$countdown', '看准第一拍起弓'),
       _Phase.paused => ('已暂停', '继续时从当前音开始'),
+      _Phase.demoEnded => ('示范结束', '跟练将开启麦克风，预备四拍后起弓'),
       _Phase.ready when playerError != null => ('播放中断', playerError!),
-      _Phase.ready when demo => ('听示范', '合成琴声 · 不开启麦克风'),
+      _Phase.ready when demo => (
+        '听示范',
+        options.expressive ? '自然演奏 · 不开启麦克风' : '平稳示范 · 不开启麦克风',
+      ),
       _Phase.ready when wait => ('逐音练', '拉准后前进，同音之间稍停顿'),
       _Phase.ready => ('准备跟练', '四拍预备 · ${options.track.label}'),
       _Phase.playing when demo => ('示范播放中', '听音高，跟着光标读谱'),
@@ -793,6 +786,15 @@ class _PracticeScreenState extends State<PracticeScreen>
             playerError ?? hint,
             style: TextStyle(color: color, height: 1.3, fontSize: 15),
           ),
+          if (phase == _Phase.demoEnded)
+            TextButton.icon(
+              onPressed: () {
+                _changeMode(PracticeMode.tempoFollow);
+                _start();
+              },
+              icon: const Icon(Icons.mic_none_rounded),
+              label: const Text('开始跟节拍'),
+            ),
         ],
       ),
     );
@@ -810,6 +812,8 @@ class _PracticeScreenState extends State<PracticeScreen>
         ? (live ? '暂停' : '取消')
         : phase == _Phase.paused
         ? '继续'
+        : phase == _Phase.demoEnded
+        ? '再听一遍'
         : demo
         ? '播放'
         : '开始';

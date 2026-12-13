@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../score/score_model.dart';
 import 'note_converter.dart';
+import 'cello_bank.dart';
 
 const scoreSampleRate = 22050;
 
@@ -29,6 +30,8 @@ class ScoreWave {
     required this.tempoBpm,
     required this.includeMelody,
     required this.includeMetronome,
+    this.cello,
+    this.expressive = false,
     this.startIndex = 0,
     this.endIndex,
     this.loop = false,
@@ -38,6 +41,8 @@ class ScoreWave {
   });
 
   final MusicalScore score;
+  final CelloBank? cello;
+  final bool expressive;
   final double tempoBpm;
   final bool includeMelody;
   final bool includeMetronome;
@@ -58,6 +63,7 @@ class ScoreWave {
       throw ArgumentError('无法播放空谱或无效速度');
     }
     final events = <_Sound>[];
+    final phrases = <(int, int)>[];
     // Limit the rendered PCM itself. UI position callbacks can arrive a
     // frame late, so seeking alone lets the first attack after B leak out.
     final notes = score.allNotes.sublist(
@@ -67,8 +73,11 @@ class ScoreWave {
     if (notes.isEmpty) throw ArgumentError('练习范围为空');
     final origin = notes.first.startBeat;
     int end = 0;
-    double phase = 0;
-    int fadeIn = (sampleRate * 0.015).round();
+    if (includeMelody && cello == null) throw ArgumentError('缺少大提琴音源');
+    int fadeIn = 0;
+    int? phraseStart;
+    bool connected = false;
+    final downbeats = {for (final m in score.measures) m.number: m.startBeat};
     for (var i = 0; i < notes.length; i++) {
       final n = notes[i];
       final start = _sample(n.startBeat - origin);
@@ -83,34 +92,74 @@ class ScoreWave {
           next != null &&
           !next.isRest &&
           _sample(next.startBeat - origin) == stop;
-      // Limit the overlap at *both* ends. In particular a 4-beat note's
-      // release must not cover the following sixteenth or bleed into a rest.
-      final overlap = joins
+      final same = joins && next.midi == n.midi;
+      phraseStart ??= start;
+      if (!joins) {
+        phrases.add((phraseStart, stop));
+        phraseStart = null;
+      }
+      final duration = stop - start;
+      final slur =
+          expressive &&
+          joins &&
+          !same &&
+          next.measureNumber == n.measureNumber &&
+          duration > sampleRate * .30 &&
+          _sample(next.durationBeats) > sampleRate * .30;
+      // A new bow has a shorter overlap than a slur. Limit each overlap
+      // on both sides, so a short following note still has a clear attack.
+      final tail = joins
           ? math.min(
-              (sampleRate * 0.012).round(),
-              math.min((stop - start) ~/ 4, _sample(next.durationBeats) ~/ 4),
+              (sampleRate *
+                      (same
+                          ? .011
+                          : slur
+                          ? .078
+                          : expressive
+                          ? .052
+                          : .033))
+                  .round(),
+              math.min(duration ~/ 4, _sample(next.durationBeats) ~/ 4),
             )
           : 0;
-      final omega =
-          2 * math.pi * NoteConverter.midiToFrequency(n.midi) / sampleRate;
-      // Two identical oscillators with complementary fades would sound like
-      // a single tied note. Release slightly earlier for a repeated stroke.
-      final tail = joins && n.midi == next.midi ? overlap ~/ 2 : overlap;
-      events.add(
-        _Sound(
-          start: start,
-          end: stop + tail,
-          phase: phase,
-          omega: omega,
-          gain: volume,
-          attack: math.min(fadeIn, (stop - start) ~/ 4),
-          release: joins
-              ? tail
-              : math.min((sampleRate * 0.026).round(), (stop - start) ~/ 4),
-        ),
+      final short = duration < .24 * sampleRate;
+      final attack = fadeIn > 0
+          ? fadeIn
+          : math.min(
+              duration ~/ 5,
+              (sampleRate * (short ? .004 : .016)).round(),
+            );
+      final release = joins
+          ? tail
+          : math.min(
+              duration ~/ 3,
+              (sampleRate * (short ? .025 : .125)).round(),
+            );
+      final accented = n.startBeat == downbeats[n.measureNumber];
+      final dynamics = expressive
+          ? (accented ? 1.04 : .94) + .07 * math.sin(i * 1.18)
+          : 1.0;
+      final finger = n.recommendedFingering?.finger.number;
+      final open = finger == null
+          ? const {36, 43, 50, 57}.contains(n.midi)
+          : finger == 0;
+      final voice = cello!.stroke(
+        frequency: NoteConverter.midiToFrequency(n.midi),
+        rate: sampleRate,
+        frames: duration + tail,
+        variant: startIndex + i,
+        attack: attack,
+        release: release,
+        gain: volume * dynamics,
+        short: short,
+        legato: connected,
+        reattack: i > 0 && fadeIn > 0 && notes[i - 1].midi == n.midi,
+        vibrato: expressive && !open,
+        swell: expressive && !short,
       );
-      phase = joins ? (phase + omega * (stop - start)) % (2 * math.pi) : 0;
-      fadeIn = joins ? overlap : (sampleRate * 0.015).round();
+      events.add(_Sound(start: start, end: stop + tail, voice: voice));
+      connected = slur;
+      fadeIn = same ? (tail * .78).round() : tail;
     }
     if (includeMetronome) {
       for (final measure in score.measures) {
@@ -122,12 +171,10 @@ class ScoreWave {
             _Sound(
               start: start,
               end: math.min(end, start + (sampleRate * 0.026).round()),
-              phase: 0,
               omega: 2 * math.pi * (strong ? 640 : 480) / sampleRate,
               gain: strong ? 0.48 : 0.34,
               attack: (sampleRate * 0.002).round(),
               release: (sampleRate * 0.006).round(),
-              click: true,
             ),
           );
         }
@@ -151,6 +198,8 @@ class ScoreWave {
     yield waveHeader(samples * repeats, sampleRate);
 
     events.sort((a, b) => a.start.compareTo(b.start));
+    final room = expressive && includeMelody ? _Room(sampleRate) : null;
+    int phrase = 0;
     const block = 16384;
     int first = 0;
     for (int base = 0; base < samples; base += block) {
@@ -166,7 +215,26 @@ class ScoreWave {
           j < events.length && events[j].start < base + count;
           j++
         ) {
-          events[j].addTo(mix, base);
+          if (events[j].voice != null) events[j].addTo(mix, base);
+        }
+        if (room != null) {
+          // Leave written silences and the metronome completely dry.
+          while (phrase < phrases.length && phrases[phrase].$1 < base + count) {
+            final (start, stop) = phrases[phrase];
+            room.apply(mix, math.max(0, start - base), stop - base);
+            if (stop > base + count) break;
+            room.reset();
+            phrase++;
+          }
+        }
+        if (includeMetronome) {
+          for (
+            int j = first;
+            j < events.length && events[j].start < base + count;
+            j++
+          ) {
+            if (events[j].voice == null) events[j].addTo(mix, base);
+          }
         }
         for (int i = 0; i < count; i++) {
           final value = mix[i];
@@ -187,49 +255,86 @@ class ScoreWave {
   }
 }
 
+/// A small, damped four-delay feedback network for close-miked samples.
+/// State continues across PCM blocks, but never crosses a rest or A–B cut.
+class _Room {
+  final List<Float64List> _lines;
+  final _offset = Int32List(4);
+  final _reflected = Float64List(4);
+  final int _fade;
+  double _warm = 0;
+
+  _Room(int rate)
+    : _lines = [
+        for (final ms in [23.3, 31.7, 43.1, 57.4])
+          Float64List(math.max(1, (rate * ms / 1000).round())),
+      ],
+      _fade = math.max(1, (rate * .10).round());
+
+  void reset() {
+    _warm = 0;
+    for (final line in _lines) {
+      line.fillRange(0, line.length, 0);
+    }
+    _reflected.fillRange(0, 4, 0);
+  }
+
+  void apply(Float32List mix, int first, int end) {
+    final last = math.min(mix.length, end);
+    for (int i = first; i < last; i++) {
+      final dry = mix[i];
+      _warm += .39 * (dry - _warm);
+      double sum = 0;
+      for (int j = 0; j < 4; j++) {
+        _reflected[j] += .57 * (_lines[j][_offset[j]] - _reflected[j]);
+        sum += _reflected[j];
+      }
+      for (int j = 0; j < 4; j++) {
+        final lane = _lines[j];
+        final p = _offset[j];
+        lane[p] = dry + .61 * (_reflected[j] - .5 * sum);
+        _offset[j] = p + 1 == lane.length ? 0 : p + 1;
+      }
+      final tail = math.min(1.0, (end - 1 - i) / _fade);
+      mix[i] = .68 * dry + (.29 * _warm + .12 * sum) * tail;
+    }
+  }
+}
+
 class _Sound {
   const _Sound({
     required this.start,
     required this.end,
-    required this.phase,
-    required this.omega,
-    required this.gain,
-    required this.attack,
-    required this.release,
-    this.click = false,
+    this.voice,
+    this.omega = 0,
+    this.gain = 0,
+    this.attack = 0,
+    this.release = 0,
   });
 
   final int start, end, attack, release;
-  final double phase, omega, gain;
-  final bool click;
+  final double omega, gain;
+  final CelloVoice? voice;
 
   void addTo(Float32List mix, int base) {
+    if (voice != null) {
+      voice!.mix(mix, math.max(start - base, 0));
+      return;
+    }
+    // Metronome stays independent of the sampled instrument.
     final last = math.min(end, base + mix.length);
     for (var pos = math.max(base, start); pos < last; pos++) {
       final i = pos - start;
       final remaining = end - 1 - pos;
       if (i == 0 || remaining == 0) continue;
-      var envelope = gain;
+      var envelope = gain * math.exp(-4 * i / (end - start));
       if (i < attack) envelope *= 0.5 - 0.5 * math.cos(math.pi * i / attack);
       if (remaining < release) {
         envelope *= 0.5 - 0.5 * math.cos(math.pi * remaining / release);
       }
-
-      final angle = phase + i * omega;
-      final s = math.sin(angle);
-      if (click) {
-        envelope *= math.exp(-4 * i / (end - start));
-        mix[pos - base] +=
-            envelope * (0.75 * s + 0.25 * math.sin(2.15 * angle));
-      } else {
-        // sin(2x)..sin(4x) via recurrence, with continuity across blocks.
-        final c = 2 * math.cos(angle);
-        final h2 = c * s;
-        final h3 = c * h2 - s;
-        final h4 = c * h3 - h2;
-        mix[pos - base] +=
-            envelope * (s + 0.48 * h2 + 0.24 * h3 + 0.10 * h4) / 1.82;
-      }
+      final angle = i * omega;
+      mix[pos - base] +=
+          envelope * (0.75 * math.sin(angle) + 0.25 * math.sin(2.15 * angle));
     }
   }
 }

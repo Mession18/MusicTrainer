@@ -17,7 +17,7 @@ enum CelloTrackMode {
 class PracticeOptions {
   final double bpm;
   final int start, end;
-  final bool loop, hand, replay, trajectory;
+  final bool loop, hand, replay, trajectory, expressive;
   final CelloTrackMode track;
   const PracticeOptions({
     required this.bpm,
@@ -27,6 +27,7 @@ class PracticeOptions {
     this.hand = true,
     this.replay = false,
     this.trajectory = false,
+    this.expressive = true,
     this.track = CelloTrackMode.metronomeOnly,
   });
   PracticeOptions section(int from, int to, double tempo) => PracticeOptions(
@@ -37,6 +38,7 @@ class PracticeOptions {
     replay: replay,
     hand: hand,
     trajectory: trajectory,
+    expressive: expressive,
   );
 }
 
@@ -56,6 +58,7 @@ Future<PracticeOptions?> editPractice(
   var bpm = options.bpm;
   var start = options.start, end = options.end;
   var track = options.track;
+  var expressive = options.expressive;
   var loop = options.loop,
       hand = options.hand,
       replay = options.replay,
@@ -77,6 +80,43 @@ Future<PracticeOptions?> editPractice(
                 child: ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   children: [
+                    if (!canRecord) ...[
+                      const Text(
+                        '示范音色',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (final (value, label) in [
+                            (true, '自然演奏'),
+                            (false, '平稳示范'),
+                          ])
+                            ChoiceChip(
+                              label: Text(label),
+                              selected: expressive == value,
+                              onSelected: (_) =>
+                                  update(() => expressive = value),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        expressive
+                            ? '采用大提琴实录单音，力度随乐句变化，部分长音带轻微揉弦。'
+                            : '采用大提琴实录单音，不额外添加揉弦，方便听辨音准。',
+                        style: const TextStyle(
+                          color: Color(0xff496657),
+                          height: 1.5,
+                        ),
+                      ),
+                      const Divider(height: 24),
+                    ],
                     if (withTempo) ...[
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -241,6 +281,7 @@ Future<PracticeOptions?> editPractice(
                         track: track,
                         replay: replay,
                         trajectory: trajectory,
+                        expressive: expressive,
                       ),
                     ),
                     child: const Text('应用设置'),
