@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../score/phrase_plan.dart';
 import '../score/score_model.dart';
 import 'note_converter.dart';
 import 'cello_bank.dart';
@@ -62,6 +63,9 @@ class ScoreWave {
         score.allNotes.isEmpty) {
       throw ArgumentError('无法播放空谱或无效速度');
     }
+    final bowPlan = expressive && includeMelody
+        ? PhrasePlan.forScore(score)
+        : null;
     final events = <_Sound>[];
     final phrases = <(int, int)>[];
     // Limit the rendered PCM itself. UI position callbacks can arrive a
@@ -77,7 +81,10 @@ class ScoreWave {
     int fadeIn = 0;
     int? phraseStart;
     bool connected = false;
-    final downbeats = {for (final m in score.measures) m.number: m.startBeat};
+    final downbeats = {
+      for (final m in score.measures)
+        if (!m.isPickup) m.number: m.startBeat,
+    };
     for (var i = 0; i < notes.length; i++) {
       final n = notes[i];
       final start = _sample(n.startBeat - origin);
@@ -103,9 +110,11 @@ class ScoreWave {
           expressive &&
           joins &&
           !same &&
-          next.measureNumber == n.measureNumber &&
-          duration > sampleRate * .30 &&
-          _sample(next.durationBeats) > sampleRate * .30;
+          (bowPlan != null
+              ? bowPlan.marks[startIndex + i + 1] == BowMark.carry
+              : next.measureNumber == n.measureNumber &&
+                    duration > sampleRate * .30 &&
+                    _sample(next.durationBeats) > sampleRate * .30);
       // A new bow has a shorter overlap than a slur. Limit each overlap
       // on both sides, so a short following note still has a clear attack.
       final tail = joins
@@ -115,6 +124,8 @@ class ScoreWave {
                           ? .011
                           : slur
                           ? .078
+                          : bowPlan != null
+                          ? .022
                           : expressive
                           ? .052
                           : .033))
@@ -151,7 +162,7 @@ class ScoreWave {
         attack: attack,
         release: release,
         gain: volume * dynamics,
-        short: short,
+        short: short && !connected,
         legato: connected,
         reattack: i > 0 && fadeIn > 0 && notes[i - 1].midi == n.midi,
         vibrato: expressive && !open,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/score/phrase_plan.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/sample_scores.dart';
 import 'practice_screen.dart';
@@ -187,6 +188,26 @@ class PracticeHistoryScreen extends StatelessWidget {
   );
 
   Widget _record(BuildContext context, PracticeRecord r) {
+    final score = PracticeHistoryManager().findScore(r.scoreId);
+    final start = r.rangeStart, end = r.rangeEnd;
+    var range = '';
+    if (score != null &&
+        start != null &&
+        end != null &&
+        start >= 0 &&
+        start <= end &&
+        end < score.allNotes.length) {
+      final phrase = PhrasePlan.forScore(score)?.match(start, end);
+      final a = score.allNotes[start].measureNumber,
+          b = score.allNotes[end].measureNumber;
+      range = phrase != null
+          ? '第 ${phrase.number} 句 · ${phrase.bars}'
+          : start == 0 && end == score.allNotes.length - 1
+          ? '全谱'
+          : a == b
+          ? '第 $a 小节选段'
+          : '第 $a–$b 小节选段';
+    }
     final time = r.timestamp.toLocal();
     final date =
         '${time.year}年${time.month}月${time.day}日  ${TimeOfDay.fromDateTime(time).format(context)}';
@@ -224,7 +245,6 @@ class PracticeHistoryScreen extends StatelessWidget {
                     size: 28,
                   ),
                   onPressed: () {
-                    final score = PracticeHistoryManager().findScore(r.scoreId);
                     if (score == null) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('未找到原乐谱，请在曲谱库重新导入同一文件。')),
@@ -234,13 +254,28 @@ class PracticeHistoryScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => PracticeScreen(initialScore: score),
+                        builder: (_) => PracticeScreen(
+                          initialScore: score,
+                          initialRangeStart: range.isEmpty ? null : start,
+                          initialRangeEnd: range.isEmpty ? null : end,
+                          initialIndex: range.isEmpty ? 0 : start!,
+                          initialTempo: r.tempoBpm,
+                          resumeStepByStep: r.waitForPitch,
+                        ),
                       ),
                     );
                   },
                 ),
               ],
             ),
+            if (range.isNotEmpty)
+              Text(
+                range,
+                style: const TextStyle(
+                  color: _ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             Text(
               r.waitForPitch
                   ? '逐音练  ·  达标 ${r.inTuneNotes}/${r.totalNotes} 音'

@@ -54,7 +54,9 @@ class NoteEvidence {
   }) {
     if (note.isRest) return;
     note.resetEvaluation();
-    note.isEvaluated = true;
+    // A pause/seek can leave enough frames to report a pitch, without a
+    // finished note to mark on the staff or use in a transition drill.
+    note.isEvaluated = complete;
     final requiredFrames = (durationMs * .2 / _frameMs).ceil().clamp(2, 4096);
     if (_cents.length < (wait ? 7 : requiredFrames)) return;
     final samples = wait ? _cents.sublist(_cents.length - 7) : _cents;

@@ -1,6 +1,7 @@
 import '../audio/note_converter.dart';
 import '../cello/cello_constants.dart';
 import '../cello/position_exercises.dart';
+import 'phrase_plan.dart';
 import 'score_model.dart';
 
 /// Performance statistics for an individual finger on the cello.
@@ -74,6 +75,10 @@ typedef PreviousPass = ({
 
 typedef NoteResult = ({PitchStatus? status, bool timed, bool late, bool short});
 
+/// An inclusive pair of adjacent score indices. The exercise describes how
+/// to practise the score, never an observation of the player's hands or bow.
+typedef TransitionReview = ({int start, int end, String title, String tip});
+
 /// Comprehensive analysis report generated after a practice session.
 class PracticeDiagnosticReport {
   final MusicalScore score;
@@ -100,6 +105,7 @@ class PracticeDiagnosticReport {
   final int? suggestedEndIndex;
   final String? focusText;
   final String? focusTip;
+  final TransitionReview? transition;
   final bool checkTuning;
   final int startIndex;
   final int endIndex;
@@ -120,6 +126,7 @@ class PracticeDiagnosticReport {
     this.suggestedEndIndex,
     this.focusText,
     this.focusTip,
+    this.transition,
     this.checkTuning = false,
     this.startIndex = 0,
     this.endIndex = -1,
@@ -152,6 +159,113 @@ class PracticeDiagnosticReport {
 /// Each note contributes once, even after a seek or a loop. Pitch accuracy
 /// describes the notes we heard. Coverage also includes skipped or silent notes.
 class PracticeDiagnosticEngine {
+  // Mild deviations still count in pitch accuracy. Give a measured timing
+  // problem or a pitch at least 15 cents out priority for a two-note drill.
+  static bool _clearIssue(ScoreNote note, {required bool guided}) {
+    final t = note.timing;
+    final cents = note.detectedCents;
+    return (!guided && t != null && (t.late || t.short)) ||
+        (cents != null && cents.isFinite && cents.abs() >= 15);
+  }
+
+  static TransitionReview? _transition(
+    MusicalScore score,
+    int focus,
+    int start,
+    int end,
+  ) {
+    final notes = score.allNotes;
+    final target = notes[focus];
+    final late = target.timing?.late ?? false;
+    final short = target.timing?.short ?? false;
+
+    bool joined(int i) {
+      if (i < start || i + 1 > end) return false;
+      final left = notes[i], right = notes[i + 1];
+      for (final n in [left, right]) {
+        if (n.isRest || !n.isEvaluated || n.evaluationStatus == null) {
+          return false;
+        }
+      }
+      return (left.startBeat + left.durationBeats - right.startBeat).abs() <
+          .00001;
+    }
+
+    bool dotted(int i) {
+      final duration = notes[i].durationBeats;
+      return const [.375, .75, 1.5, 3.0, 6.0].contains(duration) &&
+          (duration - 3 * notes[i + 1].durationBeats).abs() < .00001;
+    }
+
+    final before = joined(focus - 1);
+    final after = joined(focus);
+    if (!before && !after) return null;
+    // Practise reaching a pitch or entering on time from the preceding note.
+    // Practise holding a long note until the following one begins.
+    final i = after && (!before || (!late && (short || dotted(focus))))
+        ? focus
+        : focus - 1;
+    final a = notes[i], b = notes[i + 1];
+    final left = a.recommendedFingering, right = b.recommendedFingering;
+    TransitionReview pair(String kind, String tip) => (
+      start: i,
+      end: i + 1,
+      title: '${a.displayName} → ${b.displayName} · $kind',
+      tip: tip,
+    );
+    final bar = score.measures.firstWhere((m) => m.number == a.measureNumber);
+    if (a.measureNumber != b.measureNumber &&
+        (bar.isPickup ||
+            (score.measures.first.isPickup &&
+                PhrasePlan.forScore(score)?.containing(i).firstBar ==
+                    a.measureNumber))) {
+      return pair('弱起接强拍', '先拍出弱起，轻拉第一音，让第二音落在下一小节第一拍。');
+    }
+    if (dotted(i)) {
+      return pair('附点节奏', '把两音分成四小格，第一音占前三格，第四格再换音。');
+    }
+    if (a.midi == b.midi && left?.string == right?.string) {
+      return pair('同音换弓', '先稳住音高，短暂停弓，再让第二音清楚地响起。');
+    }
+    if (left != null && right != null) {
+      if (left.string != right.string) {
+        final from = left.string.openNoteName[0],
+            to = right.string.openNoteName[0];
+        final open =
+            left.finger == CelloFinger.open && right.finger == CelloFinger.open;
+        return pair(
+          '换弦',
+          open
+              ? '先拉 $from 弦，数足拍子再转到 $to 弦，听两音之间有没有停顿。'
+              : '先按 $from 弦 → $to 弦的顺序拉空弦，再加左手。',
+        );
+      }
+      if (left.position != right.position &&
+          left.finger != CelloFinger.open &&
+          right.finger != CelloFinger.open) {
+        return pair(
+          '换把',
+          '先听第二音，再从${left.position.shortName}慢移到${right.position.shortName}，落稳后核对音高。',
+        );
+      }
+      String finger(CelloFinger f) => switch (f) {
+        CelloFinger.open => '空弦',
+        CelloFinger.thumb => '拇指',
+        _ => '${f.number} 指',
+      };
+      final gap = switch ((a.midi - b.midi).abs()) {
+        1 => '半音',
+        2 => '全音',
+        _ => '音程',
+      };
+      return pair(
+        '$gap衔接',
+        '先唱两音，再试着从${finger(left.finger)}换到${finger(right.finger)}，同弦慢拉。',
+      );
+    }
+    return pair('两音衔接', '先听两音并唱出音程，再把两音连起来慢拉。');
+  }
+
   static PreviousPass? _compare(
     PracticeDiagnosticReport? previous,
     MusicalScore score,
@@ -218,6 +332,7 @@ class PracticeDiagnosticEngine {
     var total = 0, good = 0, high = 0, low = 0;
     var upperTotal = 0, upperGood = 0;
     final errors = <int, int>{};
+    final clearErrors = <int, int>{};
     final weakPositions = <CelloFinger, Map<CelloPosition, int>>{};
     final results = <NoteResult>[];
     var timed = 0, late = 0, short = 0;
@@ -240,7 +355,9 @@ class PracticeDiagnosticEngine {
       if (result.timed) timed++;
       if (result.late) late++;
       if (result.short) short++;
-      final fingering = note.recommendedFingering;
+      // A partial pitch counts toward detected notes. It cannot establish a
+      // pattern of errors with a particular suggested fingering or string.
+      final fingering = note.isEvaluated ? note.recommendedFingering : null;
       final f = fingers[fingering?.finger];
       final s = strings[fingering?.string];
       f?.totalNotes++;
@@ -264,8 +381,16 @@ class PracticeDiagnosticEngine {
           f?.flatNotes++;
           s?.flatNotes++;
       }
-      if (status != PitchStatus.inTune || result.late || result.short) {
+      if (note.isEvaluated &&
+          (status != PitchStatus.inTune || result.late || result.short)) {
         errors.update(note.measureNumber, (v) => v + 1, ifAbsent: () => 1);
+        if (_clearIssue(note, guided: waitForPitch)) {
+          clearErrors.update(
+            note.measureNumber,
+            (v) => v + 1,
+            ifAbsent: () => 1,
+          );
+        }
       }
       if (status != PitchStatus.inTune && fingering != null) {
         final positions = weakPositions.putIfAbsent(fingering.finger, () => {});
@@ -299,7 +424,7 @@ class PracticeDiagnosticEngine {
     String? focusText, focusTip;
     bool checkTuning = false;
     if (errors.isNotEmpty) {
-      final measure = errors.entries
+      final measure = (clearErrors.isNotEmpty ? clearErrors : errors).entries
           .reduce((x, y) => x.value >= y.value ? x : y)
           .key;
       for (var i = start; i <= end; i++) {
@@ -308,7 +433,10 @@ class PracticeDiagnosticEngine {
         a ??= i;
         b = i;
         final result = results[i - start];
-        if (n.isRest || result.status == null) continue;
+        if (n.isRest || !n.isEvaluated || result.status == null) continue;
+        if (clearErrors.isNotEmpty && !_clearIssue(n, guided: waitForPitch)) {
+          continue;
+        }
         if (result.status == PitchStatus.inTune &&
             !result.late &&
             !result.short) {
@@ -325,12 +453,20 @@ class PracticeDiagnosticEngine {
         final cents = n.detectedCents;
         final bar = score.measures.firstWhere((m) => m.number == measure);
         final beat = bar.beatNumberAt(n.startBeat);
-        final repeated =
-            bar.notes.where((other) => other.midi == n.midi).length > 1;
-        final where =
-            '第 $measure 小节${repeated ? '第 $beat 拍' : ''} · ${n.displayName}';
-        final time = n.timing;
-        if (n.evaluationStatus != PitchStatus.inTune) {
+        final group = bar.notes
+            .where(
+              (other) =>
+                  !other.isRest && bar.beatNumberAt(other.startBeat) == beat,
+            )
+            .toList();
+        final ordinal = group.length > 1 ? '第 ${group.indexOf(n) + 1} 音' : '';
+        final where = '第 $measure 小节第 $beat 拍$ordinal · ${n.displayName}';
+        final time = waitForPitch ? null : n.timing;
+        final emphasizeTiming =
+            time != null &&
+            (time.short || time.late) &&
+            (cents?.abs() ?? 0) < 15;
+        if (n.evaluationStatus != PitchStatus.inTune && !emphasizeTiming) {
           final high = n.evaluationStatus == PitchStatus.sharp;
           final amount = cents != null && cents.isFinite && cents.abs() >= 1
               ? ' ${cents.abs().round()} 音分'
@@ -343,7 +479,7 @@ class PracticeDiagnosticEngine {
           } else if (fingering == null || (cents?.abs() ?? 0) > 65) {
             focusTip = '先听参考音，核对用弦和音名，再单独拉准这个音。';
           } else {
-            focusTip = '先听参考音。按谱面指法，落指点向${high ? '弦枕' : '琴码'}微移，再接上前后两音。';
+            focusTip = '先听参考音，再试着将落指点向${high ? '弦枕' : '琴码'}微移。';
           }
         } else if (time != null && time.late) {
           focusText = '$where 较晚听到琴声';
@@ -456,6 +592,9 @@ class PracticeDiagnosticEngine {
       suggestedEndIndex: b,
       focusText: focusText,
       focusTip: focusTip,
+      transition: waitForPitch || focus == null || clearErrors.isEmpty
+          ? null
+          : _transition(score, focus, start, end),
       checkTuning: checkTuning,
     );
   }

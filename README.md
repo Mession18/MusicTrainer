@@ -1,6 +1,6 @@
 # MusicTrainer · 大提琴练琴房
 
-[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v1.3.0（构建号 4） · [开发计划](docs/roadmap.md) · [代码许可证](LICENSE)
+[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v1.4.0（构建号 5） · [开发计划](docs/roadmap.md) · [代码许可证](LICENSE)
 
 用手机练习大提琴单音。可以先听一遍旋律，再逐音找准指位，最后跟着节拍完整拉一段。练习报告会统计偏高、偏低和未识别的音符数量，并在发现音准偏差时提示需要慢练的小节。
 
@@ -30,9 +30,17 @@
 
 ## 铃木伴学
 
-从「今日」或「课程」打开，按第 1–10 册查找 71 个学习项。每项含中文听辨任务、练法及可用练习谱。新增 20 份独立改编、48 份原创技巧练习，连同原有 24 份，曲谱库共有 92 份内置谱。可把自己有权使用的单声部 MusicXML 或 MuseScore 谱关联到指定学习项。
+从「今日」或「课程」打开，按第 1–10 册查找 71 个学习项。每项含中文听辨任务、练法及可用练习谱。曲谱库共有 102 份内置谱，包括 30 份伴学旋律改编、48 份原创技巧练习和原有 24 份课程谱。可把自己有权使用的单声部 MusicXML 或 MuseScore 谱关联到指定学习项。
 
-本应用独立编写伴学材料。技巧预备练的是相应动作，未收录官方教材全谱或配套录音。[分册范围与曲谱来源](docs/suzuki.md) · [试听四段新增示范](https://github.com/Mession18/MusicTrainer/releases/download/v1.3.0/MusicTrainer-Cello-Studies.mp3)
+第 1、2 册的 31 个学习项共用 42 份练习谱，可选择 117 个乐句。试试第二册《第一小步舞曲》里的第 2 句。听两次下行，照着连弓线把两个短音拉成一弓，再点「逐音跟拉」。跟拍后如有明确的相邻音难点，可以从报告进入两音拆练，再回到原段和原练习速度复测。
+
+<p>
+  <img src="docs/screens/edition.png" width="235" alt="从旋律改编切换到技巧练习">
+  <img src="docs/screens/phrases.png" width="235" alt="选择乐句与练习目标">
+  <img src="docs/screens/bowing.png" width="235" alt="小步舞曲的弓向和连弓线">
+</p>
+
+本应用独立编写伴学材料。技巧预备练的是相应动作，未收录官方教材全谱或配套录音。[分册范围与练习步骤](docs/suzuki.md) · [本版十份改编的来源](docs/repertoire-sources.md) · [试听四段分句示范](https://github.com/Mession18/MusicTrainer/releases/download/v1.4.0/MusicTrainer-Cello-Phrases.mp3)
 
 ## 大提琴音色
 

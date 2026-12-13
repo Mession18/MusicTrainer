@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'musescore_parser.dart';
 import 'companion_scores.dart';
+import 'phrase_plan.dart';
+import 'repertoire_scores.dart';
 import 'study_scores.dart';
 import 'sample_scores.dart';
 import 'score_model.dart';
@@ -26,6 +28,9 @@ class PracticeRecord {
   final String stageLevel;
   final String? primaryWeakness;
   final int? reviewStart, reviewEnd;
+  // The performed range is independent of the report's suggested drill.
+  final int? rangeStart, rangeEnd;
+  final bool rangeFinished;
   final double? tempoBpm;
 
   const PracticeRecord({
@@ -42,6 +47,9 @@ class PracticeRecord {
     this.primaryWeakness,
     this.reviewStart,
     this.reviewEnd,
+    this.rangeStart,
+    this.rangeEnd,
+    this.rangeFinished = true,
     this.tempoBpm,
     int? recognizedNotes,
   }) : recognizedNotes = recognizedNotes ?? totalNotes;
@@ -61,6 +69,9 @@ class PracticeRecord {
     'primaryWeakness': primaryWeakness,
     'reviewStart': reviewStart,
     'reviewEnd': reviewEnd,
+    'rangeStart': rangeStart,
+    'rangeEnd': rangeEnd,
+    'rangeFinished': rangeFinished,
     'tempoBpm': tempoBpm,
   };
 
@@ -79,6 +90,9 @@ class PracticeRecord {
     primaryWeakness: json['primaryWeakness'] as String?,
     reviewStart: json['reviewStart'] as int?,
     reviewEnd: json['reviewEnd'] as int?,
+    rangeStart: json['rangeStart'] as int?,
+    rangeEnd: json['rangeEnd'] as int?,
+    rangeFinished: json['rangeFinished'] as bool? ?? false,
     tempoBpm: (json['tempoBpm'] as num?)?.toDouble(),
   );
 }
@@ -128,6 +142,7 @@ class PracticeHistoryManager {
       ...SampleScores.allCurriculumScores,
       ...CompanionScores.all,
       ...StudyScores.all,
+      ...RepertoireScores.all,
     ])
       s.id: s,
   };
@@ -138,6 +153,42 @@ class PracticeHistoryManager {
   // studies may use the same drill, so their checklists are keyed separately.
   final _links = <String, String>{};
   final _reviews = <String>{};
+  final _phrases = <String, int>{};
+  final _editions = <String, String>{};
+
+  String? studyEdition(String key) => _editions[key];
+  void chooseEdition(String key, String id) {
+    if (_editions[key] == id) return;
+    _editions[key] = id;
+    _saveStudies();
+  }
+
+  PracticePhrase? selectedPhrase(String scoreId, PhrasePlan plan) =>
+      plan.phrases.where((p) => p.start == _phrases[scoreId]).firstOrNull;
+
+  void choosePhrase(String scoreId, PracticePhrase? phrase) {
+    if (_phrases[scoreId] == phrase?.start) return;
+    if (phrase == null) {
+      _phrases.remove(scoreId);
+    } else {
+      _phrases[scoreId] = phrase.start;
+    }
+    _saveStudies();
+  }
+
+  // This describes coverage, not accuracy. A demo, partial pass or a
+  // suggested review range from an old report cannot tick off a phrase.
+  PracticeRecord? completePass(String scoreId, PracticePhrase phrase) =>
+      _records
+          .where(
+            (r) =>
+                r.scoreId == scoreId &&
+                r.complete &&
+                r.rangeFinished &&
+                r.rangeStart == phrase.start &&
+                r.rangeEnd == phrase.end,
+          )
+          .firstOrNull;
   String? lastStudy;
   MusicalScore? linkedScore(String key) => _imports[_links[key]];
   bool reviewed(String key) => _reviews.contains(key);
@@ -150,10 +201,12 @@ class PracticeHistoryManager {
 
   void linkStudy(String key, String? scoreId) {
     if (scoreId == null) {
-      _links.remove(key);
+      final removed = _links.remove(key);
+      if (_editions[key] == removed) _editions.remove(key);
     } else {
       if (!_imports.containsKey(scoreId)) throw ArgumentError('请选择已导入的乐谱');
       _links[key] = scoreId;
+      _editions[key] = scoreId;
     }
     _saveStudies();
   }
@@ -176,6 +229,8 @@ class PracticeHistoryManager {
           'links': _links,
           'done': _reviews.toList(),
           'last': lastStudy,
+          'phrases': _phrases,
+          'editions': _editions,
         });
       } on Object {
         storageWarning = '伴学进度暂未写入，请检查可用空间。';
@@ -207,6 +262,20 @@ class PracticeHistoryManager {
           lastStudy = data['last'] as String?;
           _links.addAll(links);
           _reviews.addAll(done);
+          if (data['phrases'] case final Map map) {
+            for (final entry in map.entries) {
+              if (entry.key is String && entry.value is int) {
+                _phrases[entry.key] = entry.value;
+              }
+            }
+          }
+          if (data['editions'] case final Map map) {
+            for (final entry in map.entries) {
+              if (entry.key is String && entry.value is String) {
+                _editions[entry.key] = entry.value;
+              }
+            }
+          }
         } on Object {
           await studies.rename(
             _file('studies-${DateTime.now().microsecondsSinceEpoch}.bak').path,

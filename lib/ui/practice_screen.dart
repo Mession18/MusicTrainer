@@ -6,12 +6,14 @@ import '../core/audio/note_converter.dart';
 import '../core/audio/practice_take.dart';
 import '../core/audio/score_wave.dart';
 import '../core/score/note_evidence.dart';
+import '../core/score/phrase_plan.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
 import 'audio_page.dart';
 import 'fingerboard_widget.dart';
+import 'phrase_picker.dart';
 import 'practice_report_dialog.dart';
 import 'practice_settings.dart';
 import 'sheet_music_painter.dart';
@@ -76,7 +78,22 @@ class _PracticeScreenState extends State<PracticeScreen>
     loop: widget.initialLoop,
   );
   late int index = widget.initialIndex.clamp(options.start, options.end);
-  PracticeDiagnosticReport? _previousReport;
+  PracticeDiagnosticReport? _previousReport, _returnReport;
+  late final PhrasePlan? _plan = PhrasePlan.forScore(score);
+  PracticePhrase? get _phrase => _plan?.match(options.start, options.end);
+  bool get _whole => options.start == 0 && options.end == notes.length - 1;
+  bool _showBows = true;
+  int? _markedStart;
+  List<BowMark>? _cachedMarks;
+  List<BowMark>? get _marks {
+    if (!_showBows || _plan == null) return null;
+    if (_markedStart != options.start) {
+      _cachedMarks = _plan.startingAt(options.start);
+      _markedStart = options.start;
+    }
+    return _cachedMarks;
+  }
+
   bool _finishLoop = false;
   late double beat = target.startBeat;
   final evidence = NoteEvidence();
@@ -296,11 +313,10 @@ class _PracticeScreenState extends State<PracticeScreen>
         phase = _Phase.countIn;
         countdown = n;
       });
-      if (click) unawaited(tones.playClick(isDownbeat: n == 4));
+      final pulse = measure.countInBefore(target.startBeat, n);
+      if (click) unawaited(tones.playClick(isDownbeat: pulse.number == 1));
       await Future<void>.delayed(
-        Duration(
-          milliseconds: (60000 * measure.beatStep / options.bpm).round(),
-        ),
+        Duration(milliseconds: (60000 * pulse.duration / options.bpm).round()),
       );
     }
     if (valid(ticket)) setState(() => phase = _Phase.preparing);
@@ -517,6 +533,11 @@ class _PracticeScreenState extends State<PracticeScreen>
           primaryWeakness: report.focusText,
           reviewStart: report.suggestedStartIndex,
           reviewEnd: report.suggestedEndIndex,
+          rangeStart: options.start,
+          rangeEnd: options.end,
+          rangeFinished: notes
+              .getRange(options.start, options.end + 1)
+              .every((n) => n.isRest || n.isEvaluated),
           tempoBpm: options.bpm,
         ),
       );
@@ -534,13 +555,25 @@ class _PracticeScreenState extends State<PracticeScreen>
         _reset();
         _start();
       },
+      onPracticeTransition: (a, b) {
+        _returnReport = report;
+        options = options.section(a, b, options.bpm);
+        mode = PracticeMode.waitForPitch;
+        _reset();
+        _start();
+      },
+      onReturnToPhrase: _returnReport == null
+          ? null
+          : () => _restoreSegment(play: true),
       onPracticeRange: (a, b) {
+        _returnReport = null;
         options = options.section(a, b, score.tempoBpm * .75, repeat: true);
         mode = PracticeMode.tempoFollow;
         _reset();
         _start();
       },
       onRetestRange: (a, b) {
+        _returnReport = null;
         options = options.section(a, b, score.tempoBpm);
         mode = PracticeMode.tempoFollow;
         _reset();
@@ -551,6 +584,67 @@ class _PracticeScreenState extends State<PracticeScreen>
     ).then((_) {
       if (mounted && phase == _Phase.ready) _reset();
     });
+  }
+
+  void _restoreSegment({bool play = false}) {
+    final previous = _returnReport!;
+    _previousReport = previous;
+    _returnReport = null;
+    options = options.section(
+      previous.startIndex,
+      previous.endIndex,
+      previous.tempoBpm,
+    );
+    mode = PracticeMode.tempoFollow;
+    _reset();
+    if (play) _start();
+  }
+
+  void _selectPhrase(PracticePhrase? phrase) {
+    final start = phrase?.start ?? 0;
+    final end = phrase?.end ?? notes.length - 1;
+    PracticeHistoryManager().choosePhrase(score.id, phrase);
+    if (_returnReport == null && options.start == start && options.end == end) {
+      return;
+    }
+    _returnReport = null;
+    options = options.section(start, end, options.bpm, repeat: options.loop);
+    _reset();
+  }
+
+  Future<void> _pickPhrase() async {
+    if (busy) _pause();
+    final plan = _plan!;
+    final n = await pickPhrase(
+      context,
+      scoreId: score.id,
+      plan: plan,
+      selected: _whole ? 0 : _phrase?.number,
+      showBows: _showBows,
+      onBowsChanged: (value) {
+        if (mounted) setState(() => _showBows = value);
+      },
+    );
+    if (mounted && n != null) {
+      _selectPhrase(n == 0 ? null : plan.phrases[n - 1]);
+    }
+  }
+
+  Widget _rangeControl() {
+    if (_returnReport != null) {
+      return TextButton.icon(
+        onPressed: _restoreSegment,
+        icon: const Icon(Icons.undo),
+        label: const Text('两音拆练 · 返回原段'),
+      );
+    }
+    return PhraseSelector(
+      plan: _plan!,
+      phrase: _phrase,
+      custom: !_whole && _phrase == null,
+      onSelect: _selectPhrase,
+      onOpen: _pickPhrase,
+    );
   }
 
   void _changeMode(PracticeMode next) {
@@ -585,7 +679,10 @@ class _PracticeScreenState extends State<PracticeScreen>
         options = result;
         if (!options.loop) _finishLoop = false;
       });
-      if (reset) _reset();
+      if (reset) {
+        _returnReport = null;
+        _reset();
+      }
       if (!reset && changedSpeed && !demo) _clearRound();
     }
     if (resume) _start(withCount: false);
@@ -680,7 +777,13 @@ class _PracticeScreenState extends State<PracticeScreen>
                       measure.timeSignatureNumerator.clamp(1, 16),
                       (i) {
                         final active = phase == _Phase.countIn
-                            ? i == 4 - countdown
+                            ? i + 1 ==
+                                  measure
+                                      .countInBefore(
+                                        target.startBeat,
+                                        countdown,
+                                      )
+                                      .number
                             : i + 1 == beatNumber;
                         return Container(
                           margin: const EdgeInsets.only(left: 5),
@@ -717,6 +820,9 @@ class _PracticeScreenState extends State<PracticeScreen>
               child: SheetMusicWidget(
                 score: score,
                 activeNoteIndex: index,
+                bowMarks: _marks,
+                rangeStart: options.start,
+                rangeEnd: options.end,
                 onNoteTapped: _jump,
                 currentDetectedNote: heard,
                 pitchTrajectory: options.trajectory ? points : const [],
@@ -733,6 +839,13 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   Widget _target() {
     final f = target.recommendedFingering;
+    final stroke = switch (_marks?[index]) {
+      BowMark.down => '建议下弓',
+      BowMark.up => '建议上弓',
+      BowMark.carry => '连弓 · 不换向',
+      BowMark.rest => '停弓',
+      null => score.keySignature,
+    };
     final location = f == null
         ? (target.isRest ? '按谱休止' : '对照乐谱')
         : '${stringName(f.string.name)} · ${f.finger.number == 0 ? '空弦' : f.finger.label.split(' ').first}';
@@ -776,7 +889,7 @@ class _PracticeScreenState extends State<PracticeScreen>
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
-                  '${f != null && f.finger.number != 0 ? '${f.position.shortName} · ' : ''}${score.keySignature}',
+                  '${f != null && f.finger.number != 0 ? '${f.position.shortName} · ' : ''}$stroke',
                   style: const TextStyle(fontSize: 13),
                 ),
               ),
@@ -793,9 +906,16 @@ class _PracticeScreenState extends State<PracticeScreen>
     final warning = (cents?.abs() ?? 0) > 10;
     final (title, hint) = switch (phase) {
       _Phase.preparing => ('准备中…', '正在准备音频'),
-      _Phase.countIn => ('预备　$countdown', '看准第一拍起弓'),
+      _Phase.countIn => (
+        '预备　$countdown',
+        (target.startBeat - measure.startBeat + measure.pickupOffset) %
+                    measure.beatStep >
+                1e-7
+            ? '弱拍起弓，听最后一拍的细分'
+            : '从第 $beatNumber 拍起弓',
+      ),
       _Phase.paused => ('已暂停', '继续时从当前音开始'),
-      _Phase.demoEnded => ('示范结束', '跟练将开启麦克风，预备四拍后起弓'),
+      _Phase.demoEnded => ('示范结束', '跟练会开启麦克风。逐音练拉准后前进，跟节拍有四拍预备。'),
       _Phase.ready when playerError != null => ('播放中断', playerError!),
       _Phase.ready when demo => (
         '听示范',
@@ -853,13 +973,23 @@ class _PracticeScreenState extends State<PracticeScreen>
               label: Text(_finishLoop ? '取消结束，继续循环' : '本轮结束后看报告'),
             ),
           if (phase == _Phase.demoEnded)
-            TextButton.icon(
-              onPressed: () {
-                _changeMode(PracticeMode.tempoFollow);
-                _start();
-              },
-              icon: const Icon(Icons.mic_none_rounded),
-              label: const Text('开始跟节拍'),
+            Wrap(
+              children: [
+                for (final next in [
+                  PracticeMode.waitForPitch,
+                  PracticeMode.tempoFollow,
+                ])
+                  TextButton.icon(
+                    onPressed: () {
+                      _changeMode(next);
+                      _start();
+                    },
+                    icon: const Icon(Icons.mic_none_rounded),
+                    label: Text(
+                      next == PracticeMode.waitForPitch ? '逐音跟拉' : '开始跟节拍',
+                    ),
+                  ),
+              ],
             ),
         ],
       ),
@@ -955,6 +1085,9 @@ class _PracticeScreenState extends State<PracticeScreen>
                                   child: ListView(
                                     padding: EdgeInsets.zero,
                                     children: [
+                                      if (_plan != null ||
+                                          _returnReport != null)
+                                        _rangeControl(),
                                       _target(),
                                       const SizedBox(height: 6),
                                       _feedback(),
@@ -997,6 +1130,8 @@ class _PracticeScreenState extends State<PracticeScreen>
                         return ListView(
                           padding: EdgeInsets.zero,
                           children: [
+                            if (_plan != null || _returnReport != null)
+                              _rangeControl(),
                             _target(),
                             const SizedBox(height: 8),
                             SizedBox(height: staffHeight, child: _staff()),
@@ -1017,7 +1152,9 @@ class _PracticeScreenState extends State<PracticeScreen>
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                score.teachingFocus,
+                                _returnReport?.transition?.tip ??
+                                    _plan?.containing(index).cue ??
+                                    score.teachingFocus,
                                 style: const TextStyle(height: 1.55),
                               ),
                             ],

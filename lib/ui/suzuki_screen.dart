@@ -1,8 +1,10 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../core/score/phrase_plan.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
 import '../core/score/study_books.dart';
+import 'phrase_picker.dart';
 import 'practice_screen.dart';
 
 const _ink = Color(0xff173f37);
@@ -117,7 +119,7 @@ class _SuzukiScreenState extends State<SuzukiScreen> {
       title: const Text('怎样使用伴学'),
       scrollable: true,
       content: const Text(
-        '按 Alfred Music 大提琴第 1–10 册的曲目查找。个别乐章单列，版本和序号可能与手边的书不同。\n\n先听自己教材的录音，跟唱一句，再做这里的独立改编或技巧预备。预备练习用于拆解难点，旋律与教材原曲可能不同。\n\n可关联自己有权使用的单声部乐谱，文件只保存在本机。复习勾选由你自己确认，和演奏成绩分开记录。\n\n这是独立的伴学工具，未收录出版社教材原页、专属编曲或配套录音。',
+        '按 Alfred Music 大提琴第 1–10 册的曲目查找。个别乐章单列，版本和序号可能与手边的书不同。\n\n第 1、2 册的内置谱可以点「分句练习」选一句。先听示范、跟唱，再逐音找准指位，最后跟节拍。技巧预备练的是相应动作，旋律可能不同。\n\n可关联自己有权使用的单声部乐谱，文件只保存在本机。复习勾选由你自己确认，和演奏成绩分开记录。\n\n这是独立的伴学工具，未收录出版社教材原页、专属编曲或配套录音。',
         style: TextStyle(height: 1.5),
       ),
       actions: [
@@ -328,9 +330,11 @@ class _SuzukiScreenState extends State<SuzukiScreen> {
                         }
                         final p = entries[i - 1];
                         final checked = _history.reviewed(p.key);
-                        final primary =
-                            _history.linkedScore(p.key) ??
-                            _history.findScore(p.scores.first)!;
+                        final chosen = _history.studyEdition(p.key);
+                        final primary = p.scores.contains(chosen)
+                            ? _history.findScore(chosen!)!
+                            : _history.linkedScore(p.key) ??
+                                  _history.findScore(p.scores.first)!;
                         return Card(
                           clipBehavior: Clip.antiAlias,
                           margin: const EdgeInsets.only(bottom: 9),
@@ -422,7 +426,7 @@ class _StudyPage extends StatefulWidget {
 
 class _StudyPageState extends State<_StudyPage> {
   late StudyPiece piece = widget.initial;
-  String? _choice;
+  String? get _choice => _history.studyEdition(piece.key);
   bool _picking = false;
 
   Future<void> _chooseScore() async {
@@ -498,7 +502,6 @@ class _StudyPageState extends State<_StudyPage> {
         id = score.id;
       }
       _history.linkStudy(piece.key, id);
-      _choice = id;
     } catch (error) {
       if (!mounted) return;
       final message = error is FormatException
@@ -516,16 +519,63 @@ class _StudyPageState extends State<_StudyPage> {
     _history.selectStudy(p.key);
     setState(() {
       piece = p;
-      _choice = null;
     });
   }
 
-  void _practice(MusicalScore score, PracticeMode mode) {
-    Navigator.push(
+  Future<void> _practice(
+    MusicalScore score,
+    PracticeMode mode,
+    PracticePhrase? phrase,
+  ) async {
+    await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => PracticeScreen(initialScore: score, initialMode: mode),
+        builder: (_) => PracticeScreen(
+          initialScore: score,
+          initialMode: mode,
+          initialRangeStart: phrase?.start,
+          initialRangeEnd: phrase?.end,
+          initialIndex: phrase?.start ?? 0,
+        ),
       ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Widget _selector(MusicalScore s, PhrasePlan plan, PracticePhrase? phrase) {
+    void select(PracticePhrase? p) =>
+        setState(() => _history.choosePhrase(s.id, p));
+    final pass = phrase == null ? null : _history.completePass(s.id, phrase);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PhraseSelector(
+          plan: plan,
+          phrase: phrase,
+          onSelect: select,
+          onOpen: () async {
+            final n = await pickPhrase(
+              context,
+              scoreId: s.id,
+              plan: plan,
+              selected: phrase?.number ?? 0,
+            );
+            if (mounted && n != null) {
+              select(n == 0 ? null : plan.phrases[n - 1]);
+            }
+          },
+        ),
+        const SizedBox(height: 10),
+        Text(
+          phrase?.cue ?? s.teachingFocus,
+          style: const TextStyle(height: 1.5),
+        ),
+        if (pass != null)
+          Text(
+            pass.waitForPitch ? '逐音练已通过' : '跟节拍已整句识别 · 音准 ${pass.accuracy}%',
+            style: _small,
+          ),
+      ],
     );
   }
 
@@ -564,6 +614,8 @@ class _StudyPageState extends State<_StudyPage> {
     final s =
         choices.where((sc) => sc.id == _choice).firstOrNull ?? choices.first;
     final checked = _history.reviewed(piece.key);
+    final plan = PhrasePlan.forScore(s);
+    final phrase = plan == null ? null : _history.selectedPhrase(s.id, plan);
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -583,8 +635,10 @@ class _StudyPageState extends State<_StudyPage> {
                 const SizedBox(height: 5),
                 Text('${piece.credit}   /   ${b.theme}', style: _small),
                 const SizedBox(height: 18),
-                _instruction('先听一遍', piece.listen),
-                _instruction('拿起琴试试', piece.play),
+                if (plan == null) ...[
+                  _instruction('先听一遍', piece.listen),
+                  _instruction('拿起琴试试', piece.play),
+                ],
                 Card(
                   margin: EdgeInsets.zero,
                   child: Padding(
@@ -622,8 +676,12 @@ class _StudyPageState extends State<_StudyPage> {
                                     size: 21,
                                   ),
                                   selected: item == s,
-                                  onTap: () =>
-                                      setState(() => _choice = item.id),
+                                  onTap: () => setState(
+                                    () => _history.chooseEdition(
+                                      piece.key,
+                                      item.id,
+                                    ),
+                                  ),
                                 ),
                               ),
                             )
@@ -635,13 +693,17 @@ class _StudyPageState extends State<_StudyPage> {
                           style: _small,
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          s.teachingFocus,
-                          style: const TextStyle(height: 1.5),
-                        ),
+                        if (plan != null)
+                          _selector(s, plan, phrase)
+                        else
+                          Text(
+                            s.teachingFocus,
+                            style: const TextStyle(height: 1.5),
+                          ),
                         const SizedBox(height: 14),
                         FilledButton.icon(
-                          onPressed: () => _practice(s, PracticeMode.demo),
+                          onPressed: () =>
+                              _practice(s, PracticeMode.demo, phrase),
                           icon: const Icon(Icons.play_arrow_rounded),
                           label: const Text('听示范'),
                         ),
@@ -663,7 +725,7 @@ class _StudyPageState extends State<_StudyPage> {
                                         horizontal: 4,
                                       ),
                                     ),
-                                    onPressed: () => _practice(s, mode),
+                                    onPressed: () => _practice(s, mode, phrase),
                                     child: FittedBox(child: Text(mode.label)),
                                   ),
                                 ),
@@ -688,7 +750,12 @@ class _StudyPageState extends State<_StudyPage> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                if (plan != null) ...[
+                  const SizedBox(height: 20),
+                  _instruction('先听一遍', piece.listen),
+                  _instruction('拿起琴试试', piece.play),
+                ] else
+                  const SizedBox(height: 10),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,

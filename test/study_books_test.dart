@@ -48,10 +48,10 @@ void main() {
       }
       expect(keys.length, 71);
       final added = history.builtIns.where((s) => s.tags.contains('铃木伴学'));
-      expect(added.length, 68);
-      expect(added.where((s) => s.tags.contains('独立改编')).length, 20);
+      expect(added.length, 78);
+      expect(added.where((s) => s.tags.contains('独立改编')).length, 30);
       expect(ids, containsAll(added.map((s) => s.id)));
-      expect(history.builtIns.length, 92);
+      expect(history.builtIns.length, 102);
       expect(studyFor('missing'), isNull);
     },
   );
@@ -178,6 +178,11 @@ void main() {
       await tester.pumpAndSettle();
       final current = history.lastStudy!;
       final before = history.reviewed(current);
+      await tester.dragUntilVisible(
+        find.text('已复习这首曲目'),
+        find.byType(ListView).last,
+        const Offset(0, -100),
+      );
       await tap(find.text('已复习这首曲目'));
       expect(history.reviewed(current), !before);
       await tap(find.text('下一项 · 风之歌'));

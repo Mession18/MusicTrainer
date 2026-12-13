@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/audio/note_converter.dart';
 import '../core/score/score_model.dart';
+import '../core/score/phrase_plan.dart';
 
 /// Represents a single live pitch point for the real-time intonation trajectory curve
 class PitchTrajectoryPoint {
@@ -58,6 +59,9 @@ class SheetMusicWidget extends StatefulWidget {
   final NoteInfo? currentDetectedNote;
   final List<PitchTrajectoryPoint> pitchTrajectory;
   final List<NotePitchCandle> pitchCandles;
+  final List<BowMark>? bowMarks;
+  final int rangeStart;
+  final int? rangeEnd;
   final ValueChanged<int>? onNoteTapped;
 
   const SheetMusicWidget({
@@ -67,6 +71,9 @@ class SheetMusicWidget extends StatefulWidget {
     this.currentDetectedNote,
     this.pitchTrajectory = const [],
     this.pitchCandles = const [],
+    this.bowMarks,
+    this.rangeStart = 0,
+    this.rangeEnd,
     this.onNoteTapped,
   });
 
@@ -81,7 +88,8 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
   double _offset(double width, double maxOffset) {
     if (widget.activeNoteIndex <= 0) return 0;
     final targetX =
-        85.0 + widget.activeNoteIndex * ScoreCanvasPainter.noteSpacing;
+        ScoreCanvasPainter.firstX +
+        widget.activeNoteIndex * ScoreCanvasPainter.noteSpacing;
     return (targetX - width / 2).clamp(0.0, maxOffset);
   }
 
@@ -152,11 +160,16 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
           final scrollOffset = controller.hasClients ? controller.offset : 0.0;
           final absoluteX = details.localPosition.dx + scrollOffset;
           final tappedIndex =
-              ((absoluteX - 85.0 + (ScoreCanvasPainter.noteSpacing / 2)) /
+              ((absoluteX -
+                          ScoreCanvasPainter.firstX +
+                          (ScoreCanvasPainter.noteSpacing / 2)) /
                       ScoreCanvasPainter.noteSpacing)
                   .floor();
 
-          if (tappedIndex >= 0 && tappedIndex < allNotes.length) {
+          if (tappedIndex >= 0 &&
+              tappedIndex < allNotes.length &&
+              tappedIndex >= widget.rangeStart &&
+              tappedIndex <= (widget.rangeEnd ?? allNotes.length - 1)) {
             widget.onNoteTapped?.call(tappedIndex);
           }
         },
@@ -172,6 +185,9 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
               currentDetectedNote: widget.currentDetectedNote,
               pitchTrajectory: widget.pitchTrajectory,
               pitchCandles: widget.pitchCandles,
+              bowMarks: widget.bowMarks,
+              rangeStart: widget.rangeStart,
+              rangeEnd: widget.rangeEnd,
             ),
           ),
         ),
@@ -186,6 +202,9 @@ class ScoreCanvasPainter extends CustomPainter {
   final NoteInfo? currentDetectedNote;
   final List<PitchTrajectoryPoint> pitchTrajectory;
   final List<NotePitchCandle> pitchCandles;
+  final List<BowMark>? bowMarks;
+  final int rangeStart;
+  final int? rangeEnd;
 
   ScoreCanvasPainter({
     required this.score,
@@ -193,119 +212,322 @@ class ScoreCanvasPainter extends CustomPainter {
     this.currentDetectedNote,
     this.pitchTrajectory = const [],
     this.pitchCandles = const [],
+    this.bowMarks,
+    this.rangeStart = 0,
+    this.rangeEnd,
   });
 
   static const double staffTop = 85.0;
   static const double lineSpacing = 12.0; // Distance between staff lines
   static const double noteSpacing = 58.0;
 
+  bool _inside(int i) =>
+      i >= rangeStart && i <= (rangeEnd ?? score.allNotes.length - 1);
+  bool get _hasBows =>
+      bowMarks != null && bowMarks!.length == score.allNotes.length;
+
+  /// Each span represents one stroke. A rest or a cut in the practice
+  /// range terminates it, even when the full score has a longer slur.
+  Iterable<({int first, int last, BowMark mark})> get bowStrokes sync* {
+    if (!_hasBows) return;
+    final notes = score.allNotes;
+    int i = math.max(0, rangeStart);
+    final end = math.min(notes.length - 1, rangeEnd ?? notes.length - 1);
+    while (i <= end) {
+      final mark = bowMarks![i];
+      if (notes[i].isRest || mark == BowMark.rest || mark == BowMark.carry) {
+        i++;
+        continue;
+      }
+      final start = i++;
+      while (i <= end && !notes[i].isRest && bowMarks![i] == BowMark.carry) {
+        i++;
+      }
+      yield (first: start, last: i - 1, mark: mark);
+    }
+  }
+
+  static const firstX = 85.0;
+  static const _bowInk = Color(0xff195d51);
+  static const _boundaryInk = Color(0xffab5b20);
+  static const _outsideInk = Color(0xffa2aca7);
+  static double _x(int index) => firstX + index * noteSpacing;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final staffPaint = Paint()
-      ..color = Colors.grey.shade600
-      ..strokeWidth = 1.2
-      ..style = PaintingStyle.stroke;
+    if (size.isEmpty || score.allNotes.isEmpty) return;
+    final notes = score.allNotes;
+    final first = score.measures.first;
+    final start = math.max(0, rangeStart);
+    final end = math.min(notes.length - 1, rangeEnd ?? notes.length - 1);
+    final partial = start <= end && (start > 0 || end < notes.length - 1);
+    final left = _x(start) - 26;
+    final right = _x(end + 1) - 26;
 
-    if (size.isEmpty) return;
+    // Keep pitch and hit-test coordinates in the original staff space.
+    // Only that space scales vertically. Reserve separate, legible bands
+    // for the stroke row, slurs, signatures, note names, fingers and cents.
+    final height = math.max(110.0, size.height);
+    final row = (height / 12).clamp(11.0, 17.0);
+    final changed = score.measures.any((m) => _changedMeter(first, m));
+    final top = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
+    final bottom = height - row * 3.15;
+    double minY = staffTop - 17;
+    double maxY = staffTop + 4 * lineSpacing + 17;
+    for (final n in notes) {
+      if (n.isRest) continue;
+      final y = getYForNote(n);
+      minY = math.min(minY, y - 12);
+      maxY = math.max(maxY, y + 12);
+    }
+    final scale = math.min(1.0, (bottom - top) / (maxY - minY));
+    // Keep short screens proportional when even the label bands cannot fit.
     canvas.save();
-    // Keep the horizontal hit-test scale unchanged on compact screens.
-    canvas.scale(1.0, math.min(1.0, size.height / 207));
-    // 1. Draw 5 staff lines
-    for (int i = 0; i < 5; i++) {
-      final y = staffTop + i * lineSpacing;
-      canvas.drawLine(Offset(10, y), Offset(size.width - 10, y), staffPaint);
-    }
-
-    final first = score.measures.firstOrNull;
-    if (first != null) {
-      _drawClef(canvas, 15, staffTop, first.clef);
-      _musicLabel(
-        canvas,
-        '${first.timeSignatureNumerator}',
-        53,
-        staffTop + 12,
-        19,
-      );
-      _musicLabel(
-        canvas,
-        '${first.timeSignatureDenominator}',
-        53,
-        staffTop + 36,
-        19,
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(1, size.height / height);
+    if (partial) {
+      canvas.drawRect(
+        Rect.fromLTRB(left, 1, right, bottom + row * 3),
+        Paint()..color = const Color(0xfff2f8f5),
       );
     }
+    if (_hasBows) _drawBows(canvas, row);
 
-    // 3. Draw Notes & Measure Bars
-    double currentX = 85.0;
-    int currentMeasureNum = first?.number ?? 1;
-    int barIndex = 0;
     final priorAlterations = <String, String?>{};
-
-    for (int i = 0; i < score.allNotes.length; i++) {
-      final note = score.allNotes[i];
-
-      // Draw measure bar if measure changed
-      if (note.measureNumber != currentMeasureNum) {
-        currentMeasureNum = note.measureNumber;
-        priorAlterations.clear();
-        final previous = score.measures[barIndex];
-        final bar = score.measures[++barIndex];
-        if (previous.clef != bar.clef ||
-            previous.timeSignatureNumerator != bar.timeSignatureNumerator ||
-            previous.timeSignatureDenominator != bar.timeSignatureDenominator) {
-          final clefName = switch (bar.clef) {
+    int barIndex = 0;
+    final headerY = row * .66;
+    for (int i = 0; i < notes.length; i++) {
+      final note = notes[i];
+      final x = _x(i);
+      final bar = score.measures[barIndex];
+      if (i == 0 || note.measureNumber != bar.number) {
+        final current = i == 0 ? first : score.measures[++barIndex];
+        _musicLabel(
+          canvas,
+          '${current.number}',
+          x - 26,
+          headerY,
+          math.min(row - .5, 11),
+          color: const Color(0xff5c7069),
+        );
+        if (i > 0 && _changedMeter(bar, current)) {
+          final clef = switch (current.clef) {
             ScoreClef.bass => 'F',
             ScoreClef.tenor => 'C',
             ScoreClef.treble => 'G',
           };
           _musicLabel(
             canvas,
-            '$clefName ${bar.timeSignatureNumerator}/${bar.timeSignatureDenominator}',
-            currentX - 21,
-            staffTop - 31,
-            11,
+            '$clef ${current.timeSignatureNumerator}/${current.timeSignatureDenominator}',
+            x - 26,
+            top - row / 2,
+            math.min(row - 1, 11),
           );
         }
-        final barPaint = Paint()
-          ..color = Colors.grey.shade400
-          ..strokeWidth = 1.5;
+      }
+      _drawLabels(canvas, note, i, bottom, row);
+    }
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(0, top, size.width, bottom));
+    canvas.translate(0, (top + bottom - (minY + maxY) * scale) / 2);
+    canvas.scale(1, scale);
+    final staffPaint = Paint()
+      ..color = Colors.grey.shade600
+      ..strokeWidth = math.max(1.2, .85 / scale)
+      ..style = PaintingStyle.stroke;
+    for (int i = 0; i < 5; i++) {
+      final y = staffTop + i * lineSpacing;
+      canvas.drawLine(Offset(10, y), Offset(size.width - 10, y), staffPaint);
+    }
+    _drawClef(canvas, 15, staffTop, first.clef);
+    _musicLabel(
+      canvas,
+      '${first.timeSignatureNumerator}',
+      53,
+      staffTop + 12,
+      19,
+    );
+    _musicLabel(
+      canvas,
+      '${first.timeSignatureDenominator}',
+      53,
+      staffTop + 36,
+      19,
+    );
+    final barPaint = Paint()
+      ..color = Colors.grey.shade400
+      ..strokeWidth = 1.5;
+    for (int i = 0; i < notes.length; i++) {
+      final note = notes[i];
+      final x = _x(i);
+      if (i > 0 && note.measureNumber != notes[i - 1].measureNumber) {
+        priorAlterations.clear();
         canvas.drawLine(
-          Offset(currentX - 26, staffTop),
-          Offset(currentX - 26, staffTop + 4 * lineSpacing),
+          Offset(x - 26, staffTop),
+          Offset(x - 26, staffTop + 4 * lineSpacing),
           barPaint,
         );
-
-        // Measure number text
-        final textPainter = TextPainter(
-          text: TextSpan(
-            text: '$currentMeasureNum',
-            style: TextStyle(
-              color: Colors.grey.shade500,
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        textPainter.paint(canvas, Offset(currentX - 12, staffTop - 18));
       }
-
-      final isActive = (i == activeNoteIndex);
+      if (note.isRest) {
+        _drawRest(canvas, x, _ink(note, i), note.durationBeats);
+        continue;
+      }
       final location = '${note.noteName[0]}${note.octave}';
       final natural =
           priorAlterations[location] != null && note.accidental == null;
-      _drawNote(canvas, note, currentX, isActive, natural);
+      _drawNote(canvas, note, x, i, natural, scale);
       priorAlterations[location] = note.accidental;
-
-      currentX += noteSpacing;
     }
-
-    // 4. Draw Real-time Pitch Trajectory Curve (音频高低走线 ECG心电图式连续音高线)
     _drawPitchTrajectory(canvas);
-
-    // 5. Draw K-line Candlestick per note (股市K线图式 音高OHLC柱)
     _drawPitchCandles(canvas);
     canvas.restore();
+
+    if (partial) {
+      final bracket = Paint()
+        ..color = _boundaryInk
+        ..strokeWidth = 2.1
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      for (final (x, inset) in [(left, 6.0), (right, -6.0)]) {
+        canvas.drawPath(
+          Path()
+            ..moveTo(x + inset, top + 2)
+            ..lineTo(x, top + 2)
+            ..lineTo(x, bottom - 2)
+            ..lineTo(x + inset, bottom - 2),
+          bracket,
+        );
+      }
+    }
+    canvas.restore();
+  }
+
+  bool _changedMeter(ScoreMeasure a, ScoreMeasure b) =>
+      a.clef != b.clef ||
+      a.timeSignatureNumerator != b.timeSignatureNumerator ||
+      a.timeSignatureDenominator != b.timeSignatureDenominator;
+
+  void _drawBows(Canvas canvas, double row) {
+    final fill = Paint();
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    for (final stroke in bowStrokes) {
+      final x = _x(stroke.first);
+      final end = _x(stroke.last);
+      final active =
+          stroke.first <= activeNoteIndex && activeNoteIndex <= stroke.last;
+      pen.color = fill.color = active ? _boundaryInk : _bowInk;
+      final top = row * .2;
+      final bottom = row * 1.1;
+      if (stroke.mark == BowMark.down) {
+        // Square down-bow with a heavier horizontal beam.
+        canvas.drawPath(
+          Path()
+            ..moveTo(x - 6, bottom)
+            ..lineTo(x - 6, top + 1)
+            ..lineTo(x + 6, top + 1)
+            ..lineTo(x + 6, bottom),
+          pen,
+        );
+        canvas.drawRect(Rect.fromLTWH(x - 6.9, top, 13.8, 3.2), fill);
+      } else {
+        canvas.drawPath(
+          Path()
+            ..moveTo(x - 6, top)
+            ..lineTo(x, bottom)
+            ..lineTo(x + 6, top),
+          pen,
+        );
+      }
+      if (end > x) {
+        final y = row * 1.95;
+        final lift = row * .73;
+        final edge = math.min(32.0, (end - x) * .2);
+        // A single tapered curve links the entire stroke, including barlines.
+        canvas.drawPath(
+          Path()
+            ..moveTo(x, y)
+            ..cubicTo(x + edge, y - lift, end - edge, y - lift, end, y)
+            ..cubicTo(
+              end - edge,
+              y - lift + 2.7,
+              x + edge,
+              y - lift + 2.7,
+              x,
+              y,
+            )
+            ..close(),
+          fill,
+        );
+      }
+    }
+  }
+
+  Color _ink(ScoreNote note, int index) {
+    if (!_inside(index)) return _outsideInk;
+    if (note.isEvaluated) {
+      return switch (note.evaluationStatus) {
+        PitchStatus.inTune => const Color(0xff137653),
+        PitchStatus.sharp => const Color(0xffa14a0e),
+        PitchStatus.flat => const Color(0xff2164a4),
+        _ => const Color(0xff788380),
+      };
+    }
+    return index == activeNoteIndex ? const Color(0xff166854) : Colors.black87;
+  }
+
+  void _drawLabels(
+    Canvas canvas,
+    ScoreNote note,
+    int index,
+    double base,
+    double row,
+  ) {
+    final x = _x(index);
+    final ink = _ink(note, index);
+    final size = math.min(row - 1, 12.0);
+    _musicLabel(
+      canvas,
+      note.displayName,
+      x,
+      base + .55 * row,
+      size,
+      color: ink,
+    );
+    if (note.recommendedFingering case final f?) {
+      final finger = f.finger.number;
+      final label = finger < 0
+          ? '拇指'
+          : finger == 0
+          ? '空弦'
+          : '$finger指';
+      _musicLabel(
+        canvas,
+        '${f.string.name.split(' ')[0]}·$label',
+        x,
+        base + 1.58 * row,
+        size,
+        color: _inside(index) ? const Color(0xff8e4e26) : _outsideInk,
+      );
+    }
+    final cents = note.detectedCents;
+    if (_inside(index) && note.isEvaluated && cents != null && cents.isFinite) {
+      final tag = note.evaluationStatus == PitchStatus.inTune
+          ? '✓ 准'
+          : cents > 0
+          ? '↑+${cents.toInt()}c'
+          : '↓${cents.toInt()}c';
+      _musicLabel(
+        canvas,
+        tag,
+        x,
+        base + 2.59 * row,
+        math.min(row - 1, 11),
+        color: ink,
+      );
+    }
   }
 
   /// Draws the linear pitch trajectory curve on the staff
@@ -315,6 +537,7 @@ class ScoreCanvasPainter extends CustomPainter {
     for (int i = 0; i < pitchTrajectory.length - 1; i++) {
       final p1 = pitchTrajectory[i];
       final p2 = pitchTrajectory[i + 1];
+      if (!_inside(p1.noteIndex) || !_inside(p2.noteIndex)) continue;
 
       // Don't connect points if jumping backward or across a large gap
       if (p2.x < p1.x || (p2.x - p1.x) > noteSpacing * 1.5) continue;
@@ -347,6 +570,7 @@ class ScoreCanvasPainter extends CustomPainter {
 
     // Draw pulsating indicator on latest pitch point
     final latest = pitchTrajectory.last;
+    if (!_inside(latest.noteIndex)) return;
     Color dotColor = latest.status == PitchStatus.inTune
         ? const Color(0xFF2ECC71)
         : const Color(0xFFE67E22);
@@ -374,7 +598,7 @@ class ScoreCanvasPainter extends CustomPainter {
     const double centsScale = 0.25;
 
     for (final candle in pitchCandles) {
-      if (!candle.isValid) continue;
+      if (!candle.isValid || !_inside(candle.noteIndex)) continue;
       if (candle.noteIndex < 0 || candle.noteIndex >= score.allNotes.length) {
         continue;
       }
@@ -382,7 +606,7 @@ class ScoreCanvasPainter extends CustomPainter {
       final note = score.allNotes[candle.noteIndex];
       if (note.isRest) continue;
 
-      final double noteX = 85.0 + candle.noteIndex * noteSpacing;
+      final double noteX = _x(candle.noteIndex);
       final double targetY = getYForNote(note);
 
       // Convert cents deviations to Y positions (negative cents = sharp = up on staff)
@@ -614,76 +838,40 @@ class ScoreCanvasPainter extends CustomPainter {
     Canvas canvas,
     ScoreNote note,
     double x,
-    bool isActive,
+    int index,
     bool natural,
+    double scale,
   ) {
-    if (note.isRest) {
-      _drawRest(canvas, x, isActive, note.durationBeats);
-      return;
-    }
+    final isActive = index == activeNoteIndex && _inside(index);
 
     final noteY = getYForNote(note);
 
-    // Active Note Highlight Column
     if (isActive) {
-      final highlightPaint = Paint()
-        ..color = const Color(0xFF166854).withAlpha(35)
-        ..style = PaintingStyle.fill;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset(x, staffTop + 2 * lineSpacing),
-            width: 34,
-            height: 120,
-          ),
-          const Radius.circular(8),
+      final highlight = RRect.fromRectAndRadius(
+        Rect.fromLTRB(
+          x - 18,
+          math.min(staffTop - 8, noteY - 10),
+          x + 18,
+          math.max(staffTop + 4 * lineSpacing + 8, noteY + 10),
         ),
-        highlightPaint,
+        const Radius.circular(8),
       );
-
-      // Focus border
-      final borderPaint = Paint()
-        ..color = const Color(0xFF166854).withAlpha(120)
-        ..strokeWidth = 1.2
-        ..style = PaintingStyle.stroke;
+      canvas.drawRRect(highlight, Paint()..color = const Color(0x23166854));
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset(x, staffTop + 2 * lineSpacing),
-            width: 34,
-            height: 120,
-          ),
-          const Radius.circular(8),
-        ),
-        borderPaint,
+        highlight,
+        Paint()
+          ..color = const Color(0x78166854)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
       );
     }
 
-    // Color based on evaluation status
-    Color noteColor = Colors.black87;
-    if (note.isEvaluated) {
-      switch (note.evaluationStatus) {
-        case PitchStatus.inTune:
-          noteColor = const Color(0xFF137653);
-          break;
-        case PitchStatus.sharp:
-          noteColor = const Color(0xFFA14A0E);
-          break;
-        case PitchStatus.flat:
-          noteColor = const Color(0xFF2164A4);
-          break;
-        default:
-          noteColor = const Color(0xFF788380); // No stable pitch detected.
-          break;
-      }
-    } else if (isActive) {
-      noteColor = const Color(0xFF166854);
-    }
+    final noteColor = _ink(note, index);
 
     // Draw Ledger Lines if note is above or below staff
     final ledgerPaint = Paint()
-      ..color = Colors.grey.shade600
-      ..strokeWidth = 1.2;
+      ..color = _inside(index) ? Colors.grey.shade600 : _outsideInk
+      ..strokeWidth = math.max(1.2, .85 / scale);
 
     if (noteY < staffTop) {
       for (
@@ -716,7 +904,11 @@ class ScoreCanvasPainter extends CustomPainter {
     canvas.translate(x, noteY);
     canvas.rotate(-math.pi / 8.0);
     canvas.drawOval(
-      Rect.fromCenter(center: Offset.zero, width: 12.0, height: 8.5),
+      Rect.fromCenter(
+        center: Offset.zero,
+        width: 12.0,
+        height: (8.5 / scale).clamp(8.5, 13.0),
+      ),
       headPaint,
     );
     canvas.restore();
@@ -777,75 +969,9 @@ class ScoreCanvasPainter extends CustomPainter {
         color: noteColor,
       );
     }
-
-    // Draw Note Name Text below staff
-    final namePainter = TextPainter(
-      text: TextSpan(
-        text: note.displayName,
-        style: TextStyle(
-          color: isActive ? noteColor : Colors.grey.shade700,
-          fontSize: 11,
-          fontWeight: isActive ? FontWeight.bold : FontWeight.w600,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    namePainter.paint(
-      canvas,
-      Offset(x - namePainter.width / 2, staffTop + 4 * lineSpacing + 32),
-    );
-
-    // Draw fingering hint (e.g. "I 1")
-    if (note.recommendedFingering != null) {
-      final fingering = note.recommendedFingering!;
-      final fStr =
-          '${fingering.string.name.split(' ')[0]}·${fingering.finger.number == -1 ? "♮" : fingering.finger.number}指';
-      final fPainter = TextPainter(
-        text: TextSpan(
-          text: fStr,
-          style: TextStyle(
-            color: const Color(0xff8e4e26),
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      fPainter.paint(
-        canvas,
-        Offset(x - fPainter.width / 2, staffTop + 4 * lineSpacing + 49),
-      );
-    }
-
-    // If evaluated, show intonation feedback tag (+12 cents, -8 cents, 准)
-    if (note.isEvaluated && note.detectedCents != null) {
-      final cents = note.detectedCents!;
-      String tag;
-      if (note.evaluationStatus == PitchStatus.inTune) {
-        tag = '✓ 准';
-      } else if (cents > 0) {
-        tag = '↑+${cents.toInt()}c';
-      } else {
-        tag = '↓${cents.toInt()}c';
-      }
-
-      final tagPainter = TextPainter(
-        text: TextSpan(
-          text: tag,
-          style: TextStyle(
-            color: noteColor,
-            fontSize: 9,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tagPainter.paint(canvas, Offset(x - tagPainter.width / 2, staffTop - 36));
-    }
   }
 
-  void _drawRest(Canvas canvas, double x, bool isActive, double duration) {
-    final color = isActive ? const Color(0xff166854) : Colors.black87;
+  void _drawRest(Canvas canvas, double x, Color color, double duration) {
     final pen = Paint()..color = color;
     const y = staffTop + lineSpacing * 2;
     final rhythm = rhythmFor(duration);
@@ -884,19 +1010,14 @@ class ScoreCanvasPainter extends CustomPainter {
       }
     }
     _dots(canvas, x, y - 6, rhythm.dots, color);
-    _musicLabel(
-      canvas,
-      '休止',
-      x,
-      staffTop + 4 * lineSpacing + 38,
-      11,
-      color: color,
-    );
   }
 
   @override
   bool shouldRepaint(covariant ScoreCanvasPainter oldDelegate) {
     return oldDelegate.activeNoteIndex != activeNoteIndex ||
+        oldDelegate.rangeStart != rangeStart ||
+        oldDelegate.rangeEnd != rangeEnd ||
+        oldDelegate.bowMarks != bowMarks ||
         oldDelegate.currentDetectedNote != currentDetectedNote ||
         oldDelegate.pitchTrajectory != pitchTrajectory ||
         oldDelegate.pitchCandles != pitchCandles ||

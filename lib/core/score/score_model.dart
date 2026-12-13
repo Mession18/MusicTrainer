@@ -102,6 +102,20 @@ class ScoreMeasure {
     );
   }
 
+  /// Count backwards from the chosen start so that the final gap can
+  /// be a fraction of a beat, e.g. an eighth-note pickup in 4/4.
+  ({int number, double duration}) countInBefore(double at, int remaining) {
+    final local = (at - startBeat + pickupOffset) / beatStep;
+    final next = (local - 1e-8).ceil();
+    final pulse = next - remaining;
+    return (
+      number: 1 + pulse % timeSignatureNumerator,
+      duration: remaining == 1
+          ? (local - pulse).clamp(0.0, 1.0) * beatStep
+          : beatStep,
+    );
+  }
+
   Iterable<double> get clickBeats sync* {
     final offset = pickupOffset;
     final length = actualDurationBeats;

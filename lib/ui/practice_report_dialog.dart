@@ -12,6 +12,8 @@ class PracticeReportDialog extends StatefulWidget {
   final bool waitForPitch;
   final VoidCallback onRetry;
   final void Function(int, int)? onPracticeRange;
+  final void Function(int, int)? onPracticeTransition;
+  final VoidCallback? onReturnToPhrase;
   final void Function(int, int)? onRetestRange;
   final Future<void> Function()? onReplay;
   final VoidCallback? onStopReplay;
@@ -22,6 +24,8 @@ class PracticeReportDialog extends StatefulWidget {
     this.waitForPitch = false,
     required this.onRetry,
     this.onPracticeRange,
+    this.onPracticeTransition,
+    this.onReturnToPhrase,
     this.onRetestRange,
     this.onReplay,
     this.onStopReplay,
@@ -33,6 +37,8 @@ class PracticeReportDialog extends StatefulWidget {
     bool waitForPitch = false,
     required VoidCallback onRetry,
     void Function(int, int)? onPracticeRange,
+    void Function(int, int)? onPracticeTransition,
+    VoidCallback? onReturnToPhrase,
     void Function(int, int)? onRetestRange,
     Future<void> Function()? onReplay,
     VoidCallback? onStopReplay,
@@ -45,6 +51,8 @@ class PracticeReportDialog extends StatefulWidget {
         waitForPitch: waitForPitch,
         onRetry: onRetry,
         onPracticeRange: onPracticeRange,
+        onPracticeTransition: onPracticeTransition,
+        onReturnToPhrase: onReturnToPhrase,
         onRetestRange: onRetestRange,
         onReplay: onReplay,
         onStopReplay: onStopReplay,
@@ -181,6 +189,44 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     ),
   );
 
+  Widget _transitionReview(TransitionReview transition) => Container(
+    margin: const EdgeInsets.only(top: 10),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: const Color(0xfff5ebd9),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          transition.title,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            color: Color(0xff73451a),
+            fontSize: 16,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(transition.tip, style: const TextStyle(height: 1.5)),
+        if (widget.onPracticeTransition case final practice?) ...[
+          const SizedBox(height: 10),
+          FilledButton(
+            onPressed: () {
+              _close();
+              practice(transition.start, transition.end);
+            },
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            ),
+            child: const Text('逐音拆练这两音', textAlign: TextAlign.center),
+          ),
+        ],
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final r = widget.report;
@@ -272,6 +318,23 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (widget.onReturnToPhrase case final resume?)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: FilledButton(
+                                onPressed: () {
+                                  _close();
+                                  resume();
+                                },
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                ),
+                                child: const Text(
+                                  '回到原段跟练',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
                           if (!r.hasEvidence)
                             const Text(
                               '本轮未评分，也没有写入档案。请检查麦克风权限，靠近设备拉一个长音，再试一次。',
@@ -304,8 +367,6 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 padding: EdgeInsets.only(top: 8),
                                 child: Text('跳过或未识别的音只影响覆盖率。'),
                               ),
-                            if (r.previousPass case final before?)
-                              _comparison(r, before),
                             const SizedBox(height: 12),
                             if (r.focusText != null) ...[
                               Text(
@@ -349,15 +410,19 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                   color: _ink,
                                 ),
                               ),
+                            if (r.transition case final transition?)
+                              _transitionReview(transition),
                             if (!_guided &&
-                                r.timedCount > 0 &&
-                                (r.lateCount > 0 ||
-                                    r.shortCount > 0 ||
-                                    r.previousPass != null))
+                                (r.lateCount > 0 || r.shortCount > 0))
                               Padding(
                                 padding: const EdgeInsets.only(top: 8),
                                 child: Text(
-                                  '${r.timedCount} 个音可估算节奏，${r.lateCount} 个起音偏晚，${r.shortCount} 个长音偏短。弱音和设备延迟可能影响判断。',
+                                  [
+                                    if (r.lateCount > 0) '起音偏晚 ${r.lateCount}',
+                                    if (r.shortCount > 0)
+                                      '长音偏短 ${r.shortCount}',
+                                    '弱音和延迟会影响估算',
+                                  ].join(' · '),
                                   style: const TextStyle(
                                     fontSize: 13,
                                     height: 1.5,
@@ -372,7 +437,8 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 label: '75% 速度循环',
                                 action: widget.onPracticeRange!,
                               ),
-                            if (widget.onRetestRange != null &&
+                            if (widget.onReturnToPhrase == null &&
+                                widget.onRetestRange != null &&
                                 r.endIndex >= r.startIndex &&
                                 (changedTempo || review || _guided))
                               _rangeButton(
@@ -386,6 +452,8 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 label: _guided ? '原速跟练' : '原速复测',
                                 action: widget.onRetestRange!,
                               ),
+                            if (r.previousPass case final before?)
+                              _comparison(r, before),
                           ],
                           if (widget.onReplay != null)
                             Padding(
@@ -410,29 +478,6 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 ],
                               ),
                             ),
-                          for (final d in r.diagnostics) ...[
-                            const Divider(height: 24),
-                            Text(
-                              d.skillTitle,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: _ink,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              '${d.symptom}${d.causeAndTip}',
-                              style: const TextStyle(height: 1.5),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: () => _openExercise(d),
-                                label: Text(d.recommendedAction),
-                                icon: const Icon(Icons.arrow_forward),
-                              ),
-                            ),
-                          ],
                           if (fingers.isNotEmpty || strings.isNotEmpty)
                             ExpansionTile(
                               tilePadding: EdgeInsets.zero,
@@ -444,6 +489,28 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                   CrossAxisAlignment.stretch,
                               children: [
                                 const Text('根据乐谱分组，无法确认实际用指和用弦。'),
+                                for (final d in r.diagnostics) ...[
+                                  const Divider(height: 16),
+                                  Text(
+                                    d.skillTitle,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: _ink,
+                                    ),
+                                  ),
+                                  Text(
+                                    d.causeAndTip,
+                                    style: const TextStyle(height: 1.5),
+                                  ),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () => _openExercise(d),
+                                      label: Text(d.recommendedAction),
+                                      icon: const Icon(Icons.arrow_forward),
+                                    ),
+                                  ),
+                                ],
                                 for (final f in fingers)
                                   _stat(
                                     f.finger.label,
