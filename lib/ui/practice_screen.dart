@@ -29,12 +29,19 @@ class PracticeScreen extends StatefulWidget {
   final MusicalScore initialScore;
   final PracticeMode? initialMode;
   final int initialIndex;
+  final int? initialRangeStart, initialRangeEnd;
+  final bool initialLoop;
+  final bool resumeStepByStep;
   final double? initialTempo;
   const PracticeScreen({
     super.key,
     required this.initialScore,
     this.initialMode,
     this.initialIndex = 0,
+    this.initialRangeStart,
+    this.initialRangeEnd,
+    this.initialLoop = false,
+    this.resumeStepByStep = false,
     this.initialTempo,
   });
   @override
@@ -50,13 +57,27 @@ class _PracticeScreenState extends State<PracticeScreen>
   late final Map<int, ScoreMeasure> bars = {
     for (final m in score.measures) m.number: m,
   };
-  late PracticeMode mode = widget.initialMode ?? PracticeMode.tempoFollow;
+  late PracticeMode mode =
+      widget.initialMode ??
+      (widget.resumeStepByStep
+          ? PracticeMode.waitForPitch
+          : PracticeMode.tempoFollow);
+  late final int _first = (widget.initialRangeStart ?? 0).clamp(
+    0,
+    notes.length - 1,
+  );
   late PracticeOptions options = PracticeOptions(
     bpm: widget.initialTempo ?? score.tempoBpm,
-    start: 0,
-    end: notes.length - 1,
+    start: _first,
+    end: (widget.initialRangeEnd ?? notes.length - 1).clamp(
+      _first,
+      notes.length - 1,
+    ),
+    loop: widget.initialLoop,
   );
-  late int index = widget.initialIndex.clamp(0, notes.length - 1);
+  late int index = widget.initialIndex.clamp(options.start, options.end);
+  PracticeDiagnosticReport? _previousReport;
+  bool _finishLoop = false;
   late double beat = target.startBeat;
   final evidence = NoteEvidence();
   final watch = Stopwatch();
@@ -137,18 +158,31 @@ class _PracticeScreenState extends State<PracticeScreen>
   }
 
   void _bookmark() {
-    if (!demo) PracticeBookmark(score.id, index, options.bpm).save();
+    if (!demo) {
+      PracticeBookmark(
+        score.id,
+        index,
+        options.bpm,
+        start: options.start,
+        end: options.end,
+        loop: options.loop,
+        waitForPitch: wait,
+      ).save();
+    }
   }
 
   void _pause() {
-    if (live) _finalizeNote();
+    if (live) _finalizeNote(complete: false);
     _stop();
     _bookmark();
     setState(() => phase = _Phase.paused);
   }
 
   void _clearRound({bool repeat = false}) {
-    if (!repeat) partialMs = 0;
+    if (!repeat) {
+      partialMs = 0;
+      _finishLoop = false;
+    }
     evidence.reset(keepHeld: repeat && wait);
     watch
       ..stop()
@@ -272,12 +306,13 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (valid(ticket)) setState(() => phase = _Phase.preparing);
   }
 
-  void _finalizeNote() {
+  void _finalizeNote({bool complete = true}) {
     if (!demo) {
       evidence.finish(
         target,
         target.durationBeats * 60000 / options.bpm,
         wait: wait,
+        complete: complete,
       );
     }
   }
@@ -300,6 +335,10 @@ class _PracticeScreenState extends State<PracticeScreen>
       // A repeat wraps the playback clock. Only update the UI and
       // evaluation here. A second seek would interrupt the new downbeat.
       if (!options.loop || beat - at < length * .5) return;
+      if (_finishLoop) {
+        _end();
+        return;
+      }
       _finalizeNote();
       if (!demo) _recordRound();
       _clearRound(repeat: true);
@@ -389,7 +428,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (i < options.start || i > options.end) return;
     if (busy && !live) return;
     final ticket = revision;
-    if (live && !repeat) _finalizeNote();
+    if (live && !repeat) _finalizeNote(complete: false);
     setState(() {
       if (repeat) _clearRound(repeat: true);
       if (phase == _Phase.demoEnded) phase = _Phase.ready;
@@ -425,12 +464,13 @@ class _PracticeScreenState extends State<PracticeScreen>
   void _end({bool manual = false}) {
     if (!manual && !live) return;
     if (live) _finalizeNote();
-    if (!manual && options.loop) {
+    if (!manual && options.loop && !_finishLoop) {
       if (!demo) _recordRound();
       _jump(options.start, repeat: true);
       return;
     }
     _stop();
+    _finishLoop = false;
     setState(() => phase = demo ? _Phase.demoEnded : _Phase.ready);
     index = options.start;
     beat = target.startBeat;
@@ -452,8 +492,12 @@ class _PracticeScreenState extends State<PracticeScreen>
       missedCount: 0,
       startIndex: options.start,
       endIndex: options.end,
+      waitForPitch: wait,
+      tempoBpm: options.bpm,
+      previous: _previousReport,
     );
     if (report.hasEvidence) {
+      _previousReport = report;
       final now = DateTime.now();
       final elapsedMs = watch.elapsedMilliseconds + partialMs;
       partialMs = elapsedMs % 1000;
@@ -471,6 +515,9 @@ class _PracticeScreenState extends State<PracticeScreen>
           waitForPitch: wait,
           stageLevel: score.stageLevel,
           primaryWeakness: report.focusText,
+          reviewStart: report.suggestedStartIndex,
+          reviewEnd: report.suggestedEndIndex,
+          tempoBpm: options.bpm,
         ),
       );
     }
@@ -488,7 +535,13 @@ class _PracticeScreenState extends State<PracticeScreen>
         _start();
       },
       onPracticeRange: (a, b) {
-        options = options.section(a, b, score.tempoBpm * .75);
+        options = options.section(a, b, score.tempoBpm * .75, repeat: true);
+        mode = PracticeMode.tempoFollow;
+        _reset();
+        _start();
+      },
+      onRetestRange: (a, b) {
+        options = options.section(a, b, score.tempoBpm);
         mode = PracticeMode.tempoFollow;
         _reset();
         _start();
@@ -526,9 +579,14 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (!mounted) return;
     if (result != null) {
       final reset = result.start != options.start || result.end != options.end;
+      final changedSpeed = result.bpm != options.bpm;
       if (result.replay != options.replay) take.clear();
-      setState(() => options = result);
+      setState(() {
+        options = result;
+        if (!options.loop) _finishLoop = false;
+      });
       if (reset) _reset();
+      if (!reset && changedSpeed && !demo) _clearRound();
     }
     if (resume) _start(withCount: false);
   }
@@ -786,6 +844,14 @@ class _PracticeScreenState extends State<PracticeScreen>
             playerError ?? hint,
             style: TextStyle(color: color, height: 1.3, fontSize: 15),
           ),
+          if (live && !demo && options.loop)
+            TextButton.icon(
+              onPressed: () => setState(() => _finishLoop = !_finishLoop),
+              icon: Icon(
+                _finishLoop ? Icons.repeat : Icons.fact_check_outlined,
+              ),
+              label: Text(_finishLoop ? '取消结束，继续循环' : '本轮结束后看报告'),
+            ),
           if (phase == _Phase.demoEnded)
             TextButton.icon(
               onPressed: () {

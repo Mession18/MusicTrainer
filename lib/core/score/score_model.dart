@@ -25,6 +25,9 @@ class ScoreNote {
   // Runtime evaluation fields during practice
   PitchStatus? evaluationStatus;
   double? detectedCents;
+  // A complete, sufficiently sampled window in timed practice only.
+  // Gaps may be weak signals, not actual silence.
+  ({double soundFraction, bool late, bool short})? timing;
   bool isEvaluated = false;
 
   ScoreNote({
@@ -55,6 +58,7 @@ class ScoreNote {
   void resetEvaluation() {
     evaluationStatus = null;
     detectedCents = null;
+    timing = null;
     isEvaluated = false;
   }
 }

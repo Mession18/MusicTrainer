@@ -2,7 +2,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../core/score/cello_curriculum.dart';
 import '../core/score/practice_history_manager.dart';
-import '../core/score/sample_scores.dart';
 import '../core/score/score_model.dart';
 import 'practice_screen.dart';
 
@@ -14,7 +13,6 @@ class ScoreLibraryView extends StatefulWidget {
 
 class _ScoreLibraryViewState extends State<ScoreLibraryView> {
   final _history = PracticeHistoryManager();
-  final _scores = SampleScores.allCurriculumScores;
   final _search = TextEditingController();
   bool _isImporting = false;
   String _stage = '全部曲目';
@@ -70,18 +68,22 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     listenable: _history.changeNotifier,
     builder: (context, _) {
       final query = _search.text.trim().toLowerCase();
-      final filtered = [..._history.importedScores, ..._scores].where((score) {
-        if (_stage != '全部曲目' && !score.stageLevel.contains(_stage)) {
-          return false;
-        }
-        return [
-          score.title,
-          score.composer,
-          score.teachingFocus,
-          score.keySignature,
-          ...score.tags,
-        ].any((value) => value.toLowerCase().contains(query));
-      }).toList();
+      final filtered = [..._history.importedScores, ..._history.builtIns].where(
+        (score) {
+          if (_stage != '全部曲目' &&
+              !score.stageLevel.contains(_stage) &&
+              !score.tags.contains(_stage)) {
+            return false;
+          }
+          return [
+            score.title,
+            score.composer,
+            score.teachingFocus,
+            score.keySignature,
+            ...score.tags,
+          ].any((value) => value.toLowerCase().contains(query));
+        },
+      ).toList();
       return Scaffold(
         appBar: AppBar(
           title: const Text('曲谱库'),
@@ -133,6 +135,9 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                       children: [
                         for (final stage in [
                           '全部曲目',
+                          '铃木伴学',
+                          '自编练习',
+                          '独立改编',
                           '我的导入',
                           ...CelloCurriculumManager.stageFilters.skip(1),
                         ])

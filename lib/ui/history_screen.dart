@@ -200,7 +200,8 @@ class PracticeHistoryScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$date  ·  ${_duration(r.durationSeconds)}',
+              '$date  ·  ${_duration(r.durationSeconds)}'
+              '${r.tempoBpm != null && !r.waitForPitch ? "  ·  ${r.tempoBpm!.round()} BPM" : ""}',
               style: const TextStyle(fontSize: 13, color: Color(0xff496657)),
             ),
             Row(

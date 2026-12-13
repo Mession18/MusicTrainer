@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/sample_scores.dart';
+import '../core/score/score_model.dart';
+import '../core/score/study_books.dart';
 import 'bowing_screen.dart';
 import 'curriculum_screen.dart';
 import 'history_screen.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
+import 'practice_settings.dart' show tempoLabel;
 import 'score_library_view.dart';
+import 'suzuki_screen.dart';
 import 'tuner_view.dart';
 import 'warmup_screen.dart';
 
@@ -55,6 +59,12 @@ class _HomeScreenState extends State<HomeScreen> {
 void _open(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
 
+String _bars(MusicalScore score, int start, int end) {
+  final first = score.allNotes[start].measureNumber;
+  final last = score.allNotes[end].measureNumber;
+  return first == last ? '第 $first 小节' : '第 $first–$last 小节';
+}
+
 class _Today extends StatelessWidget {
   final ValueChanged<int> onTab;
   const _Today({required this.onTab});
@@ -82,18 +92,31 @@ class _Today extends StatelessWidget {
               PracticeBookmark.current,
             ]),
             builder: (context, _) {
-              final bookmark = PracticeBookmark.current.value;
-              final lastId =
-                  bookmark?.scoreId ?? history.records.firstOrNull?.scoreId;
-              final recent = lastId == null ? null : history.findScore(lastId);
+              final records = history.records;
+              final last = records.firstOrNull;
+              final lastScore = last == null
+                  ? null
+                  : history.findScore(last.scoreId);
+              final saved = PracticeBookmark.current.value;
+              final savedScore = saved == null
+                  ? null
+                  : history.findScore(saved.scoreId);
+              // A removed import must never lend its bounds to a different score.
+              final bookmark = savedScore == null ? null : saved;
+              final recent = savedScore ?? lastScore;
               final score = recent ?? SampleScores.openStringsWarmup;
-              final index = recent == null
-                  ? 0
-                  : (bookmark?.index ?? 0).clamp(0, score.allNotes.length - 1);
-              final bpm = recent == null
-                  ? score.tempoBpm
-                  : (bookmark?.tempo ?? score.tempoBpm);
-              final today = history.records
+              final limit = score.allNotes.length - 1;
+              final start = (bookmark?.start ?? 0).clamp(0, limit);
+              final end = (bookmark?.end ?? limit).clamp(start, limit);
+              final index = (bookmark?.index ?? 0).clamp(start, end);
+              final bpm = bookmark?.tempo ?? score.tempoBpm;
+              final loop = bookmark?.loop ?? false;
+              final stepByStep = bookmark?.waitForPitch ?? false;
+              final study = studyFor(history.lastStudy);
+              final span = start == 0 && end == limit
+                  ? '${score.measures.length} 小节'
+                  : _bars(score, start, end);
+              final today = records
                   .where(
                     (r) => DateUtils.isSameDay(r.timestamp, DateTime.now()),
                   )
@@ -142,7 +165,11 @@ class _Today extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          '${score.keySignature}   /   ${bpm.round()} BPM   /   ${score.measures.length} 小节',
+                          [
+                            score.keySignature,
+                            if (stepByStep) '逐音练' else '${tempoLabel(bpm)} BPM',
+                            loop ? '$span 循环' : span,
+                          ].join('   /   '),
                           style: const TextStyle(color: Color(0xffc9e4d9)),
                         ),
                         const SizedBox(height: 22),
@@ -155,6 +182,10 @@ class _Today extends StatelessWidget {
                                 initialScore: score,
                                 initialIndex: index,
                                 initialTempo: bpm,
+                                initialRangeStart: start,
+                                initialRangeEnd: end,
+                                initialLoop: loop,
+                                resumeStepByStep: stepByStep,
                               ),
                             ),
                             style: FilledButton.styleFrom(
@@ -187,6 +218,18 @@ class _Today extends StatelessWidget {
                     ],
                   ),
                   _Entry(
+                    Icons.menu_book_outlined,
+                    '铃木伴学',
+                    study == null
+                        ? '第 1–${studyBooks.length} 册 · 分曲练习与曲谱'
+                        : '上次翻到第 ${study.volume} 册 · ${study.title}',
+                    () => _open(context, const SuzukiScreen()),
+                  ),
+                  if (last != null &&
+                      (last.primaryWeakness != null ||
+                          last.reviewStart != null))
+                    _review(context, last, lastScore),
+                  _Entry(
                     Icons.timelapse,
                     '五分钟热身',
                     '慢长弓、第一把位与换把',
@@ -198,15 +241,8 @@ class _Today extends StatelessWidget {
                     '从半把位到拇指把位，按弦定位',
                     () => _open(context, const PositionScreen()),
                   ),
-                  if (history.records.firstOrNull?.primaryWeakness
-                      case final String weakness)
-                    _Entry(
-                      Icons.track_changes,
-                      '复习上次难点',
-                      weakness,
-                      () => onTab(4),
-                    )
-                  else
+                  if (last?.primaryWeakness == null &&
+                      last?.reviewStart == null)
                     _Entry(
                       Icons.hearing,
                       '逐音练习 · 小星星',
@@ -222,7 +258,7 @@ class _Today extends StatelessWidget {
                   _Entry(
                     Icons.library_music_outlined,
                     '选择或导入曲谱',
-                    '24 首分级练习与本地乐谱',
+                    '分级练习、铃木伴学与本地乐谱',
                     () => onTab(3),
                   ),
                   const SizedBox(height: 15),
@@ -247,6 +283,45 @@ class _Today extends StatelessWidget {
               );
             },
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _review(
+    BuildContext context,
+    PracticeRecord record,
+    MusicalScore? score,
+  ) {
+    final start = record.reviewStart, end = record.reviewEnd;
+    if (score == null ||
+        start == null ||
+        end == null ||
+        start < 0 ||
+        end < start ||
+        end >= score.allNotes.length ||
+        !score.allNotes.getRange(start, end + 1).any((n) => !n.isRest)) {
+      // Older records store a text recommendation only.
+      return _Entry(
+        Icons.track_changes,
+        '复习上次难点',
+        record.primaryWeakness ?? '在成长记录中查看上次练习',
+        () => onTab(4),
+      );
+    }
+    return _Entry(
+      Icons.track_changes,
+      '复习上次难点',
+      '${score.title}\n${record.primaryWeakness ?? _bars(score, start, end)} · 75% 速度循环',
+      () => _open(
+        context,
+        PracticeScreen(
+          initialScore: score,
+          initialIndex: start,
+          initialRangeStart: start,
+          initialRangeEnd: end,
+          initialTempo: score.tempoBpm * .75,
+          initialLoop: true,
         ),
       ),
     );

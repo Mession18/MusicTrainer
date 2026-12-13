@@ -1,0 +1,455 @@
+import '../cello/cello_constants.dart';
+import 'score_model.dart';
+import 'study_notation.dart';
+
+/// Independent arrangements and original short studies, grouped by practice
+/// level. The composer, arrangement scope and stable ID travel with the score.
+/// Each caller gets fresh notes because evaluation is mutable.
+abstract final class CompanionScores {
+  static List<MusicalScore> get all => [
+    StudyNotation.score(
+      1,
+      'star',
+      '小星星 · 两种节奏变奏',
+      'D Major',
+      72,
+      '前四小节先长后短。第 5 小节换成成对的八分音符，回到主题时把最后的 D 留足两拍。',
+      'D3. D3e A3. A3e | B3. B3e A3h | G3. G3e F#3. F#3e | E3. E3e D3h |'
+          'A3e A3e A3 G3e G3e G3 | F#3e F#3e F#3 E3h | A3 A3e A3e G3 G3e G3e | F#3 F#3e F#3e E3h |'
+          'D3e D3e D3 A3. A3e | B3e B3e B3 A3h | G3. G3e F#3e F#3e F#3 | E3 E3 D3h',
+      composer: '法国传统曲调',
+      alias: 'Twinkle, Twinkle, Little Star',
+    ),
+    StudyNotation.score(
+      1,
+      'row',
+      '轻舟荡漾 · 问答句',
+      'D Major',
+      80,
+      '听第一句的 A 到升 F，再唱第二句的 G 到 E。用同样的短弓答句，收尾给长音多留些弓。',
+      'A3 F#3 F#3h | G3 E3 E3h | D3 E3 F#3 G3 | A3 A3 A3h |'
+          'A3 F#3 F#3 F#3 | G3 E3 E3 E3 | D3 F#3 A3 A3 | D3h. R |'
+          'E3 E3 E3 E3 | E3 F#3 G3h | F#3 F#3 F#3 F#3 | F#3 G3 A3h |'
+          'A3 F#3 F#3 F#3 | G3 E3 E3 E3 | D3 F#3 A3 A3 | D3w',
+      composer: '德国传统曲调',
+      alias: 'Lightly Row',
+    ),
+    StudyNotation.score(
+      1,
+      'wind',
+      '风之歌 · 跳进与停弓',
+      'D Major',
+      72,
+      '第 3 小节从 G 跳到高音 D，先慢练两个四指的位置。A 弦停弓一拍，下一句再起弓。',
+      'D3 E3 F#3 G3 | A3 A3 A3 A3 | B3 G3 D4 B3 | A3h. R |'
+          'B3 G3 D4 B3 | A3h. A3 | G3e G3e G3e G3e F#3e F#3e F#3e F#3e | E3 E3 F#3 A3 |'
+          'G3e G3e G3e G3e F#3e F#3e F#3e F#3e | E3 E3 D3h',
+      composer: '德国传统曲调',
+      alias: 'Song of the Wind',
+    ),
+    StudyNotation.score(
+      1,
+      'rhody',
+      '告诉罗蒂阿姨 · 句尾留白',
+      'D Major',
+      76,
+      '首句从升 F 走向 D，再回到 E。对照第 4、8 小节，听两次结尾有什么不同。',
+      'F#3h F#3 E3 | D3 D3 E3h | E3h E3 G3 | F#3h. R |'
+          'F#3 F#3 F#3 E3 | D3 D3 E3 E3 | A3 A3 F#3 E3 | D3h. R',
+      composer: '传统民歌',
+      alias: 'Go Tell Aunt Rhody',
+    ),
+    StudyNotation.score(
+      1,
+      'children',
+      '孩子们快来 · 圣诞歌',
+      'G Major',
+      72,
+      '从弱拍的 D 起弓，下一拍落回 D。先数清第 5 小节的半拍停顿，再接第二句。',
+      'D3e | D3 B2e D3e | D3 B2e D3e | C3 A2e A2e | B2 Re D3e |'
+          'D3 B2e D3e | D3 B2e D3e | C3 A2e A2e | B2 Re B2e |'
+          'A2 A2e A2e | C3 C3e C3e | B2 B2e B2e | E3 Re E3e |'
+          'D3 D3e D3e | B2 D3e B2e | C3 A2e A2e | G2h',
+      meter: 2,
+      composer: 'J. A. P. 舒尔茨',
+      alias: 'O Come, Little Children',
+    ),
+    StudyNotation.score(
+      1,
+      'may',
+      '五月之歌 · 附点问答',
+      'D Major',
+      76,
+      '把开头每拍再分为两格。D 占三格，升 F 只占一格，A 准时落在第三拍。',
+      'D3. F#3e A3 D4 | B3. D4e A3h | G3 A3 F#3 D3 | E3h D3h |'
+          'A3 A3 G3 G3 | F#3. G3e A3h | A3 A3 G3 G3 | F#3. G3e A3h |'
+          'D3. F#3e A3 D4 | B3. D4e A3h | G3 A3 F#3 D3 | E3h D3h',
+      composer: '德国传统曲调',
+      alias: 'May Song',
+    ),
+    StudyNotation.score(
+      1,
+      'ago',
+      '很久很久以前 · D 大调',
+      'D Major',
+      70,
+      '从第二拍的两个短音开始唱。第 9 小节落到低音 A 时换到 G 弦，先慢练这处往返。',
+      'D3 D3e E3e F#3 F#3e G3e | A3 B3e A3e F#3h | A3 G3e F#3e E3h | G3 F#3e E3e D3h |'
+          'D3 D3e E3e F#3 F#3e G3e | A3 B3e A3e F#3h | A3 G3e F#3e E3 F#3e E3e | D3h. R |'
+          'A3 G3e F#3e E3 A2e A2e | G3 F#3e E3e D3h | A3 G3e F#3e E3 A2e A2e | G3 F#3e E3e D3h |'
+          'D3 D3e E3e F#3 F#3e G3e | A3 B3e A3e F#3h | A3 G3e F#3e E3 F#3e E3e | D3w',
+      composer: 'T. H. 贝利',
+      alias: 'Long, Long Ago',
+    ),
+    StudyNotation.score(
+      1,
+      'farmer',
+      '快乐的农夫 · 开头主题简编',
+      'C Major',
+      72,
+      '把弱起的 G 轻轻带向 C。第 3 小节从 F、A 到高音 C，先用短弓分清三音，再回到长拍。',
+      'G2e | C3. E3e G3. C3e | F3e A3e C4e A3e G3. E3e | F3e D3e G2e F3e E3e C3e G2e E3e | B2 A2 G2 Re G2e |'
+          'C3. E3e G3. C3e | F3e A3e C4e A3e G3. E3e | F3 D3 G3 B2 | C3h. R',
+      composer: '舒曼 · Op. 68 No. 10',
+      alias: 'The Happy Farmer',
+    ),
+
+    StudyNotation.score(
+      1,
+      'pulse',
+      '一拍一停 · 轻落再起',
+      'D Major',
+      68,
+      '空弦短弓后停一拍，弓毛留在弦上。第 5 小节将停顿缩到半拍，弓速保持均匀。',
+      'D3 R A3 R | D3 R E3 R | F#3 R G3 R | A3h Rh |'
+          'A3e Re B3e Re A3 R | G3e Re F#3e Re E3 R | D3e Re E3e Re F#3 E3 | D3h Rh',
+    ),
+    StudyNotation.score(
+      1,
+      'run_d',
+      'D 大调 · 交替分弓',
+      'D Major',
+      60,
+      '每拍拉两个音。先把每小节第一音拉稳，再在升 F、G 和空弦 A 之间匀速换弦。',
+      'D3e E3e F#3e G3e | A3e B3e A3e G3e | F#3e A3e G3e E3e | D3e E3e D3 |'
+          'F#3e G3e A3e B3e | D4e C#4e B3e A3e | G3e F#3e E3e F#3e | D3h',
+      meter: 2,
+    ),
+    StudyNotation.score(
+      1,
+      'run_g',
+      'G 大调 · 两弦接力',
+      'G Major',
+      66,
+      'G 弦四指按 C，先回到三指 B 再接 D 空弦。第二句把升 F 拉准，再慢慢落回 G 弦。',
+      'G2e B2e A2e C3e | B2e D3e C3e E3e | D3e F#3e E3e G3e | F#3e E3e D3 |'
+          'G3e D3e F#3e D3e | E3e C3e D3e B2e | C3e A2e B2e A2e | G2h',
+      meter: 2,
+    ),
+    StudyNotation.score(
+      1,
+      'steps',
+      '圆舞步 · 三拍子短弓',
+      'G Major',
+      88,
+      '第一拍用稍长的弓，第二、三拍轻轻收回。第 5 小节从高音区重复相同的重音。',
+      'G2 B2 D3 | C3 A2 A2 | D3 F#3 A3 | G3h R |'
+          'G3 B3 D4 | C4 A3 F#3 | E3 A3 F#3 | G3h.',
+      meter: 3,
+    ),
+    StudyNotation.score(
+      1,
+      'song',
+      '一句一呼吸 · 长短弓',
+      'D Major',
+      64,
+      '第一拍先留一点弓，到第三拍再把长音送出去。第 4 小节休止时无声回弓。',
+      'D3 E3 F#3h | E3 D3 A3h | B3 A3 G3 F#3 | E3h. R |'
+          'A3 G3 F#3h | G3 E3 D3h | F#3 A3 G3 E3 | D3w',
+    ),
+    StudyNotation.score(
+      1,
+      'reach',
+      '手指接力 · 交替落指',
+      'D Major',
+      64,
+      'D 弦一指 E 和四指 G 交替，拇指放松。到 A 弦重复同样的指序，最后接回空弦。',
+      'D3 E3 G3 E3 | F#3 E3 G3 E3 | D3 G3 F#3 E3 | D3h A3h |'
+          'A3 B3 D4 B3 | C#4 B3 D4 B3 | A3 G3 F#3 E3 | D3w',
+    ),
+
+    StudyNotation.score(
+      2,
+      'ago_g',
+      '很久很久以前 · G 大调回声变奏',
+      'G Major',
+      76,
+      '先唱低声部开头，再听第 5 小节的高八度回声。相同旋律换弦后，保持每句重音的位置。',
+      'G2 G2e A2e B2 B2e C3e | D3 E3e D3e B2h | D3 C3e B2e A2h | C3 B2e A2e G2h |'
+          'G3 G3e A3e B3 B3e C4e | D4 E4e D4e B3h | D4 C4e B3e A3 B3e A3e | G3h. R |'
+          'G2e G2e G2e A2e B2e B2e B2e C3e | D3e D3e E3e D3e B2h | D3 C3e B2e A2 B2e A2e | G2w',
+      composer: 'T. H. 贝利',
+      alias: 'Long, Long Ago',
+    ),
+    StudyNotation.score(
+      2,
+      'spring',
+      '渴望春天 · 开头两句',
+      'C Major',
+      80,
+      '弱起的 G 轻轻带进 C。每小节数两组，每组三个八分音符，比较两个乐句不同的落音。',
+      'G2e | C3 E3e G3 C4e | G3. G3e E3e C3e | F3 F3e F3e G3e F3e | E3. R C3e |'
+          'C3 E3e G3 C4e | G3. G3e E3e C3e | D3 D3e D3e E3e D3e | C3h.',
+      composer: '莫扎特 · K. 596',
+      alias: 'May Time',
+      meter: 6,
+    ),
+    StudyNotation.score(
+      2,
+      'victory',
+      '凯旋合唱 · 主题选段',
+      'G Major',
+      76,
+      '第一小节的 B 拉满一拍半。第 3 小节用均匀的短弓把四个上行音带到高处。',
+      'D3h B2. C3e | D3h G2h | A2e B2e C3e D3e C3 B2 | B2h A2h |'
+          'B2e C3e D3e E3e D3 D3 | G3h D3h | B2e A2e G2e A2e B2 A2 | G2w',
+      composer: '亨德尔 ·《犹大·马加比》',
+      alias: 'Chorus from Judas Maccabaeus',
+    ),
+    StudyNotation.score(
+      2,
+      'moon',
+      '荒城之月 · A 小调',
+      'A Minor',
+      64,
+      '两次从 E 跳到 A，比较句尾的 E 与 A。第三句从高音 C 起弓，收在 E 上，休止时听余音。',
+      'E3 E3 A3 B3 | C4 B3 A3h | F3 F3 E3 D3 | E3h. R |'
+          'E3 E3 A3 B3 | C4 B3 A3h | F3 D3 E3. E3e | A3h. R |'
+          'C4 C4 B3 A3 | F3 F3 E3h | D3 E3 F3. F3e | E3h. R |'
+          'E3 E3 A3 B3 | C4 B3 A3h | F3 D3 E3. E3e | A3w',
+      composer: '泷廉太郎',
+      alias: 'The Moon over the Ruined Castle',
+    ),
+    StudyNotation.score(
+      2,
+      'march',
+      '行进的脚步 · 附点与重拍',
+      'D Major',
+      78,
+      '开头两组长短交替，短音只占半拍。第 5 小节把重音交给低音弦，保持步速。',
+      'D3. E3e F#3. G3e | A3 A3 D4h | B3. A3e G3. F#3e | E3h A3 R |'
+          'A2. B2e C#3. D3e | E3e F#3e G3e A3e B3 A3 | G3. A3e F#3 E3 | D3h D3 R',
+    ),
+    StudyNotation.score(
+      2,
+      'bounce',
+      '舞会开场 · 弱起与轻落',
+      'C Major',
+      84,
+      '弱起的两音都在同一拍里。每小节第一音落稳，最后一拍提前想好下一小节的落音。',
+      'G2e B2e | C3 E3 G3e E3e | F3 D3 B2e D3e | E3e F3e G3 A3 | G3h D3e E3e |'
+          'F3 A3 C4e A3e | G3 E3 D3e F3e | E3 D3 G2 | C3h.',
+      meter: 3,
+    ),
+
+    StudyNotation.score(
+      3,
+      'lullaby',
+      '舒伯特摇篮曲 · 旋律简编',
+      'C Major',
+      58,
+      '慢慢唱出 E、G、D 的三音起伏。第二小节的四个十六分音符共用一拍，回到 D 时不抢拍。',
+      'E3 G3 D3e. E3s F3 | E3e E3e D3s C3s B2s C3s D3 G2 |'
+          'E3 G3 D3e. E3s F3 | E3e E3e D3s E3s F3s D3s C3 R |'
+          'D3. D3e E3e. D3s C3 | G3 F3e E3e D3 G2 |'
+          'E3 G3 D3e. E3s F3 | E3e E3e D3s E3s F3s D3s C3h',
+      composer: '舒伯特 · D 498',
+      alias: 'Wiegenlied · Berceuse',
+    ),
+    StudyNotation.score(
+      3,
+      'shift',
+      '沿弦找音 · 一指换把',
+      'D Major',
+      58,
+      '在 D 弦上用一指找 E、升 F、G。每次换把先轻放再发音，随后用 A 弦的一指重复。',
+      'E3h F#3h | G3h F#3h | E3 F#3 G3 F#3 | E3h D3h |'
+          'B3h C#4h | D4h C#4h | B3 C#4 D4 C#4 | B3h A3h',
+      positions: const {
+        54: CelloPosition.second,
+        55: CelloPosition.third,
+        61: CelloPosition.second,
+        62: CelloPosition.third,
+      },
+    ),
+    StudyNotation.score(
+      3,
+      'skip',
+      '起落之间 · 跳进与换弦',
+      'G Major',
+      76,
+      '每个乐句先单独拉低音，再加上跳起的高音。第 5 小节起交换高低音顺序。',
+      'G2e D3e B2e G3e | A2e E3e C3e A3e | B2e G3e C3e E3e | D3 Re D3e |'
+          'G3e B2e A3e C3e | B3e D3e C4e E3e | D4e B3e A3e D3e | G3h',
+      meter: 2,
+    ),
+
+    StudyNotation.score(
+      4,
+      'sonata',
+      '古典奏鸣曲准备 · 和弦展开',
+      'C Major',
+      76,
+      '先拉出每小节的首音。第 5 小节从高音 C 回落，跳到低音前用左手提前找好落点。',
+      'C3 E3e G3e C4 G3 | D3 F3e A3e D4 A3 | E3e G3e C4e E4e D4e B3e G3e F3e | E3 D3 G2h |'
+          'C4e G3e E3e C3e A2 C3 | F3e A3e C4e A3e D3 F3 | G3e F3e E3e D3e C3 B2 | C3h. R',
+    ),
+    StudyNotation.score(
+      4,
+      'answer',
+      '两种色彩 · 大调与小调',
+      'G Major',
+      66,
+      '开头两句只改动几个音。先听 B 与降 B 的区别，手指换位后再比较升 F 与 F。',
+      'G2 B2 D3 | G3 F#3 D3 | C3 A2 B2 | G2h R |'
+          'G2 Bb2 D3 | G3 F3 D3 | Eb3 D3 Bb2 | G2h.',
+      meter: 3,
+    ),
+    StudyNotation.score(
+      5,
+      'minor',
+      'E 小调 · 宽广与流动',
+      'E Minor',
+      70,
+      '前四小节用长弓听升 D 到 E 的半音。后四小节一拍两音，和前段保持同样的拍速。',
+      'E3h B3h | C4 B3 A3 G3 | F#3h D#3h | E3h. R |'
+          'E3e F#3e G3e A3e B3e C4e B3e A3e | G3e E3e F#3e D#3e E3e G3e B3e E4e |'
+          'D#4e B3e C4e A3e G3e E3e F#3e D#3e | E3w',
+    ),
+    StudyNotation.score(
+      5,
+      'line',
+      '长线条 · 四小节的呼吸',
+      'F Major',
+      56,
+      '第 1 小节从 F 出发，到第三小节的高音 D 再放宽弓速。换弓时听旋律能否接上。',
+      'F3h G3 A3 | Bb3. A3e G3 F3 | A3 C4 D4h | C4h. R |'
+          'C4h A3 Bb3 | G3. A3e F3 D3 | G3 Bb3 A3 G3 | F3w',
+    ),
+    StudyNotation.score(
+      6,
+      'six',
+      '六拍舞步 · 每组三个短音',
+      'D Minor',
+      84,
+      '每小节分两组三个八分音符。第 4 小节换成长音，心里继续数完六个小拍。',
+      'D3e F3e A3e D4e C4e A3e | Bb3e A3e G3e F3e E3e D3e |'
+          'E3e G3e Bb3e A3e G3e E3e | F3. A3. |'
+          'D4e E4e F4e E4e D4e C#4e | D4e A3e F3e Bb3e G3e E3e |'
+          'A3e F3e D3e G3e E3e C#3e | D3h.',
+      meter: 6,
+    ),
+    StudyNotation.score(
+      6,
+      'echo',
+      '轮流应答 · 两个声部',
+      'G Minor',
+      78,
+      '在一条旋律里模拟两位演奏者。前两小节先问再答，第 5 小节交换顺序，八度间隔要准。',
+      'G2e A2e Bb2e D3e C3 Bb2 | G3e A3e Bb3e D4e C4 Bb3 |'
+          'A2 D3e C3e Bb2 G2 | A3 D4e C4e Bb3 G3 |'
+          'D4e C4e Bb3e A3e G3 Bb3 | D3e C3e Bb2e A2e G2 Bb2 |'
+          'A2e D3e F#3e A3e C4 A3 | G3h G2h',
+    ),
+    StudyNotation.score(
+      7,
+      'dance',
+      '布列舞步 · 一拍弱起',
+      'C Major',
+      94,
+      '把开头的两个短音带向小节线后的 C。数大拍时感受第一和第三拍，保留弱起的弹性。',
+      'G2e B2e | C3 E3 G3 C4e B3e | A3 F3 D3 F3e E3e | D3 G3e F3e E3 D3 | C3h R E3e G3e |'
+          'C4e D4e E4 C4 A3 | D4e C4e B3 G3 F3 | E3e F3e G3e E3e D3 G2 | C3w',
+    ),
+    StudyNotation.score(
+      7,
+      'sway',
+      '西西里舞步 · 摇曳的附点',
+      'G Minor',
+      68,
+      '前半小节数成六个十六分音符，时长依次为三格、一格、两格。短音要轻，别把整组赶快。',
+      'G3e. A3s Bb3e D4 C4e | Bb3e. A3s G3e F#3 D3e | Eb3e. F3s G3e A3e C4e Bb3e | A3. D3. |'
+          'D4e. Eb4s F4e Eb4 D4e | C4e. Bb3s A3e Bb3 G3e | A3e. G3s F#3e D3e F#3e A3e | G3h.',
+      meter: 6,
+    ),
+    StudyNotation.score(
+      8,
+      'drive',
+      '快速模进 · 四音移位',
+      'G Major',
+      66,
+      '每组四个十六分音符只占一拍。先拉每组首音，再填入中间三音，注意第 6 小节改变方向。',
+      'G3s A3s B3s G3s A3s B3s C4s A3s | B3s C4s D4s B3s C4s D4s E4s C4s |'
+          'D4s E4s F#4s D4s E4s F#4s G4s E4s | F#4e E4e D4 |'
+          'B3s C4s D4s B3s C4s D4s E4s C4s | D4s C4s B3s D4s C4s B3s A3s C4s |'
+          'B3s A3s G3s B3s A3s G3s F#3s A3s | G3h',
+      meter: 2,
+    ),
+    StudyNotation.score(
+      8,
+      'elegy',
+      'C 小调 · 挽歌式低音',
+      'C Minor',
+      54,
+      '用两小节分配一次呼吸。第二句同样的音型高一个八度，先保持慢弓，再尝试渐强。',
+      'C3h G2 C3 | Eb3. D3e C3 Bb2 | Ab2 G2 F2 G2 | C2h. R |'
+          'C4h G3 C4 | Eb4. D4e C4 Bb3 | Ab3 G3 D3 B2 | C3w',
+    ),
+    StudyNotation.score(
+      9,
+      'c_concerto',
+      'C 大调协奏曲准备 · 跨弦琶音',
+      'C Major',
+      80,
+      '先用短弓找出各组最高音。第 5 小节上行到 C5 时让左手整体移动，回程先听准八度。',
+      'C2e G2e C3e E3e G3 C4 | B3e G3e D3e B2e G2 D3 |'
+          'A2e C3e F3e A3e C4e A3e F3e C3e | G2e D3e G3e B3e D4h |'
+          'C3e G3e C4e E4e G4e C5e G4e E4e | C4e G3e E3e C3e D3e G3e B3e D4e |'
+          'E4e D4e C4e B3e A3e G3e F3e D3e | C3h C2h',
+    ),
+    StudyNotation.score(
+      9,
+      'c_cantabile',
+      '慢乐章 · 高音区连线',
+      'F Major',
+      60,
+      '先用长弓在 A 弦上找到 F、G、A。到高音降 B 时不抢拍，向下换把前听清目标音。',
+      'F4h G4 | A4. G4e F4 | E4 G4 C4 | D4h C4 |'
+          'A4h Bb4 | G4. F4e E4 | D4 C4 G3 | F3h.',
+      meter: 3,
+    ),
+    StudyNotation.score(
+      10,
+      'bb_concerto',
+      '降 B 大调协奏曲准备 · 八度与三度',
+      'Bb Major',
+      76,
+      '把低音降 B 当作音准参照，听高八度与低音的呼应。第 5 小节向更高的降 B 移动时先慢练。',
+      'Bb2 Bb3 D3 F3 | Eb3 Eb4 G3 Bb3 | D3 D4 F3 A3 | Bb3h F3h |'
+          'Bb3e D4e F4e Bb4e A4e F4e D4e Bb3e | C4e Eb4e G4e C5e Bb4e G4e Eb4e C4e |'
+          'D4e F4e Bb4e F4e Eb4e C4e A3e F3e | Bb3h Bb2h',
+    ),
+    StudyNotation.score(
+      10,
+      'bb_rondo',
+      '降 B 大调回旋练习 · 主题再现',
+      'Bb Major',
+      88,
+      '第一句用明快短弓。中段转到 G 小调，回到第 9 小节时找回开头相同的弓段和重音。',
+      'Bb3e D4e F4e D4e | C4e Eb4e G4e Eb4e | D4e Bb3e C4e A3e | Bb3 R |'
+          'G3e A3e Bb3e C4e | D4e C4e Bb3e A3e | G3e D4e F#4e D4e | G4 F4 |'
+          'Bb3e D4e F4e D4e | C4e Eb4e G4e Eb4e | D4e F4e C4e A3e | Bb3h',
+      meter: 2,
+    ),
+  ];
+}

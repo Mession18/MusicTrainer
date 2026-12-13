@@ -1239,7 +1239,7 @@ class _BowingScreenState extends State<BowingScreen>
                   );
                 },
                 icon: const Icon(Icons.play_circle_filled, size: 18),
-                label: const Text('练习《多曹尔练习曲》'),
+                label: const Text('练习分解和弦'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF17614F),
                   foregroundColor: Colors.white,

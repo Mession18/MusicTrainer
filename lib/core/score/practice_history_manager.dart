@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'musescore_parser.dart';
+import 'companion_scores.dart';
+import 'study_scores.dart';
 import 'sample_scores.dart';
 import 'score_model.dart';
 
@@ -23,6 +25,8 @@ class PracticeRecord {
   bool get complete => totalNotes > 0 && recognizedNotes == totalNotes;
   final String stageLevel;
   final String? primaryWeakness;
+  final int? reviewStart, reviewEnd;
+  final double? tempoBpm;
 
   const PracticeRecord({
     required this.id,
@@ -36,6 +40,9 @@ class PracticeRecord {
     this.waitForPitch = false,
     required this.stageLevel,
     this.primaryWeakness,
+    this.reviewStart,
+    this.reviewEnd,
+    this.tempoBpm,
     int? recognizedNotes,
   }) : recognizedNotes = recognizedNotes ?? totalNotes;
 
@@ -52,6 +59,9 @@ class PracticeRecord {
     'waitForPitch': waitForPitch,
     'stageLevel': stageLevel,
     'primaryWeakness': primaryWeakness,
+    'reviewStart': reviewStart,
+    'reviewEnd': reviewEnd,
+    'tempoBpm': tempoBpm,
   };
 
   factory PracticeRecord.fromJson(Map<String, dynamic> json) => PracticeRecord(
@@ -67,6 +77,9 @@ class PracticeRecord {
     waitForPitch: json['waitForPitch'] as bool? ?? false,
     stageLevel: json['stageLevel'] as String? ?? '初级进阶',
     primaryWeakness: json['primaryWeakness'] as String?,
+    reviewStart: json['reviewStart'] as int?,
+    reviewEnd: json['reviewEnd'] as int?,
+    tempoBpm: (json['tempoBpm'] as num?)?.toDouble(),
   );
 }
 
@@ -110,9 +123,66 @@ class PracticeHistoryManager {
   List<MusicalScore> get importedScores => List.unmodifiable(_imports.values);
   Future<void> get pendingWrites => _saving;
 
-  MusicalScore? findScore(String id) =>
-      _imports[id] ??
-      SampleScores.allCurriculumScores.where((s) => s.id == id).firstOrNull;
+  late final _builtIns = {
+    for (final s in [
+      ...SampleScores.allCurriculumScores,
+      ...CompanionScores.all,
+      ...StudyScores.all,
+    ])
+      s.id: s,
+  };
+  Iterable<MusicalScore> get builtIns => _builtIns.values;
+  MusicalScore? findScore(String id) => _imports[id] ?? _builtIns[id];
+
+  // Associate each study with a local, content-addressed score. Several
+  // studies may use the same drill, so their checklists are keyed separately.
+  final _links = <String, String>{};
+  final _reviews = <String>{};
+  String? lastStudy;
+  MusicalScore? linkedScore(String key) => _imports[_links[key]];
+  bool reviewed(String key) => _reviews.contains(key);
+
+  void selectStudy(String key) {
+    if (lastStudy == key) return;
+    lastStudy = key;
+    _saveStudies();
+  }
+
+  void linkStudy(String key, String? scoreId) {
+    if (scoreId == null) {
+      _links.remove(key);
+    } else {
+      if (!_imports.containsKey(scoreId)) throw ArgumentError('请选择已导入的乐谱');
+      _links[key] = scoreId;
+    }
+    _saveStudies();
+  }
+
+  void markReviewed(String key, bool value) {
+    if (value) {
+      _reviews.add(key);
+    } else {
+      _reviews.remove(key);
+    }
+    _saveStudies();
+  }
+
+  void _saveStudies() {
+    changeNotifier.value++;
+    if (_directory == null) return;
+    _saving = _saving.then((_) async {
+      try {
+        await _write('studies.json', {
+          'links': _links,
+          'done': _reviews.toList(),
+          'last': lastStudy,
+        });
+      } on Object {
+        storageWarning = '伴学进度暂未写入，请检查可用空间。';
+        changeNotifier.value++;
+      }
+    });
+  }
 
   Future<void> initialize() => _loading ??= _load();
 
@@ -128,6 +198,22 @@ class PracticeHistoryManager {
         '${(await getApplicationSupportDirectory()).path}/practice-v1',
       );
       await _directory!.create(recursive: true);
+      final studies = _file('studies.json');
+      if (await studies.exists()) {
+        try {
+          final data = jsonDecode(await studies.readAsString()) as Map;
+          final links = Map<String, String>.from(data['links'] as Map);
+          final done = List<String>.from(data['done'] as List);
+          lastStudy = data['last'] as String?;
+          _links.addAll(links);
+          _reviews.addAll(done);
+        } on Object {
+          await studies.rename(
+            _file('studies-${DateTime.now().microsecondsSinceEpoch}.bak').path,
+          );
+          storageWarning = '伴学进度文件无法读取，原档已备份，请重新关联乐谱。';
+        }
+      }
       final history = _file('history.json');
       if (await history.exists()) {
         try {

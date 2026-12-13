@@ -4,12 +4,15 @@ import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
+import 'practice_settings.dart';
+import 'tuner_view.dart';
 
 class PracticeReportDialog extends StatefulWidget {
   final PracticeDiagnosticReport report;
   final bool waitForPitch;
   final VoidCallback onRetry;
   final void Function(int, int)? onPracticeRange;
+  final void Function(int, int)? onRetestRange;
   final Future<void> Function()? onReplay;
   final VoidCallback? onStopReplay;
 
@@ -19,6 +22,7 @@ class PracticeReportDialog extends StatefulWidget {
     this.waitForPitch = false,
     required this.onRetry,
     this.onPracticeRange,
+    this.onRetestRange,
     this.onReplay,
     this.onStopReplay,
   });
@@ -29,6 +33,7 @@ class PracticeReportDialog extends StatefulWidget {
     bool waitForPitch = false,
     required VoidCallback onRetry,
     void Function(int, int)? onPracticeRange,
+    void Function(int, int)? onRetestRange,
     Future<void> Function()? onReplay,
     VoidCallback? onStopReplay,
   }) {
@@ -40,6 +45,7 @@ class PracticeReportDialog extends StatefulWidget {
         waitForPitch: waitForPitch,
         onRetry: onRetry,
         onPracticeRange: onPracticeRange,
+        onRetestRange: onRetestRange,
         onReplay: onReplay,
         onStopReplay: onStopReplay,
       ),
@@ -53,6 +59,7 @@ class PracticeReportDialog extends StatefulWidget {
 class _PracticeReportDialogState extends State<PracticeReportDialog> {
   static const _ink = Color(0xff173f37);
   bool _closed = false;
+  bool get _guided => widget.waitForPitch || widget.report.waitForPitch;
 
   void _stopOnClose() {
     if (_closed) return;
@@ -105,10 +112,81 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     );
   }
 
+  Widget _comparison(PracticeDiagnosticReport r, PreviousPass before) {
+    final guided = _guided;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xffe5f0e9),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '同一片段 · 上轮 → 本轮',
+            style: TextStyle(fontWeight: FontWeight.bold, color: _ink),
+          ),
+          const SizedBox(height: 6),
+          if (guided)
+            Text(
+              '逐音达标  ${before.inTuneCount} → ${r.inTuneCount} 音，共 ${r.totalNotes} 音',
+            )
+          else ...[
+            Text(
+              '速度  ${tempoLabel(before.tempoBpm)} → ${tempoLabel(r.tempoBpm)} BPM',
+            ),
+            Text('音准率  ${before.accuracy}% → ${r.overallScore}%'),
+          ],
+          Text('覆盖率  ${before.coverage}% → ${r.completionScore}%'),
+          if (!guided &&
+              before.timedCount > 0 &&
+              r.timedCount > 0 &&
+              before.lateCount +
+                      before.shortCount +
+                      r.lateCount +
+                      r.shortCount >
+                  0) ...[
+            Text('可估算节奏  ${before.timedCount} → ${r.timedCount} 音'),
+            if (before.lateCount + r.lateCount > 0)
+              Text('起音偏晚  ${before.lateCount} → ${r.lateCount} 音'),
+            if (before.shortCount + r.shortCount > 0)
+              Text('长音偏短  ${before.shortCount} → ${r.shortCount} 音'),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _rangeButton({
+    required int start,
+    required int end,
+    required IconData icon,
+    required String label,
+    required void Function(int, int) action,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: FilledButton.tonalIcon(
+      onPressed: () {
+        _close();
+        action(start, end);
+      },
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        minimumSize: const Size(0, 48),
+      ),
+      icon: Icon(icon),
+      label: Text(label, textAlign: TextAlign.center),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final r = widget.report;
     final a = r.suggestedStartIndex, b = r.suggestedEndIndex;
+    final review = a != null && b != null;
+    final changedTempo = (r.tempoBpm - r.score.tempoBpm).abs() > .01;
     final fingers = r.fingerStats.values.where(
       (s) => s.finger != CelloFinger.open && s.totalNotes > 0,
     );
@@ -150,7 +228,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                           const SizedBox(height: 12),
                           if (r.hasEvidence) ...[
                             Text(
-                              widget.waitForPitch
+                              _guided
                                   ? '逐音达标  ${r.inTuneCount} / ${r.totalNotes} 音'
                                   : '音准达标率  ${r.overallScore}%',
                               style: const TextStyle(
@@ -164,6 +242,13 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                               '识别 ${r.recognizedCount} / ${r.totalNotes} 音  ·  覆盖率 ${r.completionScore}%',
                               style: const TextStyle(color: Colors.white),
                             ),
+                            if (!_guided && r.tempoBpm > 0)
+                              Text(
+                                '跟节拍  ·  ${tempoLabel(r.tempoBpm)} BPM${changedTempo ? '（原速 ${tempoLabel(r.score.tempoBpm)}）' : ''}',
+                                style: const TextStyle(
+                                  color: Color(0xffcae6d7),
+                                ),
+                              ),
                             const SizedBox(height: 10),
                             LinearProgressIndicator(
                               value: r.completionScore / 100,
@@ -193,7 +278,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                               style: TextStyle(height: 1.6),
                             )
                           else ...[
-                            if (widget.waitForPitch)
+                            if (_guided)
                               const Padding(
                                 padding: EdgeInsets.only(bottom: 12),
                                 child: Text('逐音练允许反复尝试，达标进度不计入跟节拍的音准率。'),
@@ -219,6 +304,8 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 padding: EdgeInsets.only(top: 8),
                                 child: Text('跳过或未识别的音只影响覆盖率。'),
                               ),
+                            if (r.previousPass case final before?)
+                              _comparison(r, before),
                             const SizedBox(height: 12),
                             if (r.focusText != null) ...[
                               Text(
@@ -229,28 +316,75 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                   fontSize: 17,
                                 ),
                               ),
-                              if (a != null &&
-                                  b != null &&
-                                  widget.onPracticeRange != null)
+                              if (r.focusTip != null)
                                 Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: FilledButton.icon(
-                                    onPressed: () {
-                                      _close();
-                                      widget.onPracticeRange!(a, b);
-                                    },
-                                    icon: const Icon(Icons.repeat),
-                                    label: const Text('0.75 倍速重练这一小节'),
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    r.focusTip!,
+                                    style: const TextStyle(height: 1.5),
                                   ),
                                 ),
-                            ] else if (r.missedCount == 0 &&
-                                !widget.waitForPitch)
+                              if (r.checkTuning)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: () {
+                                      widget.onStopReplay?.call();
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              const CelloTunerView(),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.graphic_eq),
+                                    label: const Text('去调音'),
+                                  ),
+                                ),
+                            ] else if (r.missedCount == 0 && !_guided)
                               Text(
                                 r.performanceGrade,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: _ink,
                                 ),
+                              ),
+                            if (!_guided &&
+                                r.timedCount > 0 &&
+                                (r.lateCount > 0 ||
+                                    r.shortCount > 0 ||
+                                    r.previousPass != null))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(
+                                  '${r.timedCount} 个音可估算节奏，${r.lateCount} 个起音偏晚，${r.shortCount} 个长音偏短。弱音和设备延迟可能影响判断。',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            if (review && widget.onPracticeRange != null)
+                              _rangeButton(
+                                start: a,
+                                end: b,
+                                icon: Icons.repeat,
+                                label: '75% 速度循环',
+                                action: widget.onPracticeRange!,
+                              ),
+                            if (widget.onRetestRange != null &&
+                                r.endIndex >= r.startIndex &&
+                                (changedTempo || review || _guided))
+                              _rangeButton(
+                                start: changedTempo
+                                    ? r.startIndex
+                                    : a ?? r.startIndex,
+                                end: changedTempo
+                                    ? r.endIndex
+                                    : b ?? r.endIndex,
+                                icon: Icons.play_arrow_rounded,
+                                label: _guided ? '原速跟练' : '原速复测',
+                                action: widget.onRetestRange!,
                               ),
                           ],
                           if (widget.onReplay != null)

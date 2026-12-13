@@ -30,10 +30,16 @@ class PracticeOptions {
     this.expressive = true,
     this.track = CelloTrackMode.metronomeOnly,
   });
-  PracticeOptions section(int from, int to, double tempo) => PracticeOptions(
+  PracticeOptions section(
+    int from,
+    int to,
+    double tempo, {
+    bool repeat = false,
+  }) => PracticeOptions(
     bpm: tempo,
     start: from,
     end: to,
+    loop: repeat,
     track: track,
     replay: replay,
     hand: hand,
