@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'musescore_parser.dart';
+import 'score_import.dart';
+import 'import_part.dart';
 import 'companion_scores.dart';
 import 'phrase_plan.dart';
 import 'repertoire_scores.dart';
@@ -22,6 +22,7 @@ class PracticeRecord {
   final int totalNotes;
   final int inTuneNotes;
   final int accuracy;
+  final int? rhythmScore, stabilityScore, gapCount;
   final bool waitForPitch;
   final int recognizedNotes;
   bool get complete => totalNotes > 0 && recognizedNotes == totalNotes;
@@ -42,6 +43,9 @@ class PracticeRecord {
     required this.totalNotes,
     required this.inTuneNotes,
     required this.accuracy,
+    this.rhythmScore,
+    this.stabilityScore,
+    this.gapCount,
     this.waitForPitch = false,
     required this.stageLevel,
     this.primaryWeakness,
@@ -64,6 +68,9 @@ class PracticeRecord {
     'recognizedNotes': recognizedNotes,
     'inTuneNotes': inTuneNotes,
     'accuracy': accuracy,
+    'rhythmScore': rhythmScore,
+    'stabilityScore': stabilityScore,
+    'gapCount': gapCount,
     'waitForPitch': waitForPitch,
     'stageLevel': stageLevel,
     'primaryWeakness': primaryWeakness,
@@ -85,6 +92,9 @@ class PracticeRecord {
     recognizedNotes: json['recognizedNotes'] as int?,
     inTuneNotes: json['inTuneNotes'] as int,
     accuracy: json['accuracy'] as int,
+    rhythmScore: json['rhythmScore'] as int?,
+    stabilityScore: json['stabilityScore'] as int?,
+    gapCount: json['gapCount'] as int?,
     waitForPitch: json['waitForPitch'] as bool? ?? false,
     stageLevel: json['stageLevel'] as String? ?? '初级进阶',
     primaryWeakness: json['primaryWeakness'] as String?,
@@ -307,16 +317,13 @@ class PracticeHistoryManager {
           final data =
               jsonDecode(await entry.readAsString()) as Map<String, dynamic>;
           final bytes = base64Decode(data['content'] as String);
-          final id = _importId(bytes);
-          if (!entry.path.endsWith('$id.score')) throw const FormatException();
-          final parsed = await MuseScoreParser.parseFromBytes(
-            bytes,
-            data['name'] as String,
-          );
-          if (parsed == null || parsed.totalNotesCount == 0) {
+          final source = await ScoreImport.read(bytes, data['name'] as String);
+          final selected = source.select(data['part'] as String?);
+          final id = source.idFor(selected);
+          if (entry.uri.pathSegments.last != '$id.score') {
             throw const FormatException();
           }
-          _imports[id] = _withId(parsed, id);
+          _imports[id] = _withId(selected.score!, id);
         } on Object {
           storageWarning = '部分乐谱无法读取，请重新导入原文件。';
         }
@@ -327,9 +334,6 @@ class PracticeHistoryManager {
     }
     changeNotifier.value++;
   }
-
-  // Use content identity to reconnect the same piece across reimports and restarts.
-  String _importId(Uint8List bytes) => 'import_${sha256.convert(bytes)}';
 
   MusicalScore _withId(MusicalScore s, String id) => MusicalScore(
     id: id,
@@ -344,27 +348,47 @@ class PracticeHistoryManager {
     measures: s.measures,
   );
 
-  Future<MusicalScore> importScore(Uint8List bytes, String name) async {
+  Future<MusicalScore> importScore(
+    Uint8List bytes,
+    String name, {
+    String? partKey,
+  }) async {
+    final source = await ScoreImport.read(bytes, name);
+    return addImport(source, source.select(partKey));
+  }
+
+  Future<MusicalScore> addImport(
+    ScoreImport source,
+    ImportPart selected,
+  ) async {
     await initialize();
-    final id = _importId(bytes);
+    final id = source.idFor(selected);
     final existing = _imports[id];
     if (existing != null) return existing;
-    var error = '没有可练习的音符，请检查乐谱内容。';
-    final parsed = await MuseScoreParser.parseFromBytes(
-      bytes,
-      name,
-      onError: (message) => error = message,
-    );
-    if (parsed == null || parsed.totalNotesCount == 0) {
-      throw FormatException(error);
-    }
-    final score = _withId(parsed, id);
+    final score = _withId(selected.score!, id);
     if (_directory != null) {
-      await _write('$id.score', {'name': name, 'content': base64Encode(bytes)});
+      await _write('$id.score', {
+        'name': source.name,
+        'content': base64Encode(source.bytes),
+        'part': selected.key,
+      });
     }
     _imports[id] = score;
     changeNotifier.value++;
     return score;
+  }
+
+  /// Remove this app's local copy only. Retain the stable history and
+  /// study links so importing the same part again restores them.
+  Future<void> removeImport(String id) async {
+    await initialize();
+    if (!_imports.containsKey(id)) return;
+    if (_directory != null) {
+      final file = _file('$id.score');
+      if (await file.exists()) await file.delete();
+    }
+    _imports.remove(id);
+    changeNotifier.value++;
   }
 
   Future<void> _write(String name, Object data) async {

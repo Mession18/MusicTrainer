@@ -258,13 +258,21 @@ abstract final class CompanionScores {
       '舒伯特摇篮曲 · 旋律简编',
       'C Major',
       58,
-      '慢慢唱出 E、G、D 的三音起伏。第二小节的四个十六分音符共用一拍，回到 D 时不抢拍。',
+      '先唱出 E、G、D 的起伏。第 2 小节第二个 E 后移到 G 弦二把，四指按 D，四个短音一弓，回到 D 再换弓。',
       'E3 G3 D3e. E3s F3 | E3e E3e D3s C3s B2s C3s D3 G2 |'
           'E3 G3 D3e. E3s F3 | E3e E3e D3s E3s F3s D3s C3 R |'
           'D3. D3e E3e. D3s C3 | G3 F3e E3e D3 G2 |'
           'E3 G3 D3e. E3s F3 | E3e E3e D3s E3s F3s D3s C3h',
       composer: '舒伯特 · D 498',
       alias: 'Wiegenlied · Berceuse',
+      notePositions: const {
+        // Keep D–C–B–C and the following D on G, then release to open G.
+        (2, 3): CelloPosition.second,
+        (2, 4): CelloPosition.second,
+        (2, 5): CelloPosition.second,
+        (2, 6): CelloPosition.second,
+        (2, 7): CelloPosition.second,
+      },
     ),
     StudyNotation.score(
       3,
@@ -272,7 +280,7 @@ abstract final class CompanionScores {
       '沿弦找音 · 一指换把',
       'D Major',
       58,
-      '在 D 弦上用一指找 E、升 F、G。每次换把先轻放再发音，随后用 A 弦的一指重复。',
+      '一指轻触弦，拇指随手移动。D 弦从 E 到升 F 移一个全音，再到 G 移半音。换到 A 弦，以相同距离找 B、升 C、D。',
       'E3h F#3h | G3h F#3h | E3 F#3 G3 F#3 | E3h D3h |'
           'B3h C#4h | D4h C#4h | B3 C#4 D4 C#4 | B3h A3h',
       positions: const {
@@ -288,7 +296,7 @@ abstract final class CompanionScores {
       '起落之间 · 跳进与换弦',
       'G Major',
       76,
-      '每个乐句先单独拉低音，再加上跳起的高音。第 5 小节起交换高低音顺序。',
+      '先分弓练空弦 G、D，再让三指 B 跳向四指 G。第 4 小节休止半拍，最后的空弦 D 上弓带到高音 G。',
       'G2e D3e B2e G3e | A2e E3e C3e A3e | B2e G3e C3e E3e | D3 Re D3e |'
           'G3e B2e A3e C3e | B3e D3e C4e E3e | D4e B3e A3e D3e | G3h',
       meter: 2,

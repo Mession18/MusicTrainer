@@ -281,6 +281,18 @@ class PracticeHistoryScreen extends StatelessWidget {
                   ? '逐音练  ·  达标 ${r.inTuneNotes}/${r.totalNotes} 音'
                   : '音准达标 ${r.accuracy}%  ·  识别 ${r.recognizedNotes}/${r.totalNotes} 音',
             ),
+            if (!r.waitForPitch &&
+                (r.rhythmScore != null ||
+                    r.stabilityScore != null ||
+                    r.gapCount != null))
+              Text(
+                [
+                  if (r.rhythmScore case final rhythm?) '跟拍 $rhythm%',
+                  if (r.stabilityScore case final stable?) '长音稳定 $stable%',
+                  if (r.gapCount case final gaps?) '衔接间隙 $gaps 处',
+                ].join('  ·  '),
+                style: const TextStyle(color: _ink),
+              ),
             if (r.primaryWeakness case final String focus)
               Text(
                 '下次关注  $focus',

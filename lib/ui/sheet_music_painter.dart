@@ -181,6 +181,7 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
             size: Size(totalWidth, 230),
             painter: ScoreCanvasPainter(
               score: widget.score,
+              viewport: allNotes.length > 48 ? controller : null,
               activeNoteIndex: widget.activeNoteIndex,
               currentDetectedNote: widget.currentDetectedNote,
               pitchTrajectory: widget.pitchTrajectory,
@@ -196,7 +197,44 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
   );
 }
 
+// Pitch range and accidental spelling are fixed even as note feedback
+// changes. Index the entire score once so scrolling never changes staff
+// height or loses an accidental that was set outside the viewport.
+class _StaffIndex {
+  final bars = <int>[];
+  final naturals = <bool>[];
+  double minY = ScoreCanvasPainter.staffTop - 17;
+  double maxY =
+      ScoreCanvasPainter.staffTop + 4 * ScoreCanvasPainter.lineSpacing + 17;
+  final bool meterChanges;
+
+  _StaffIndex(MusicalScore score)
+    : meterChanges = score.measures.any(
+        (m) => ScoreCanvasPainter._changedMeter(score.measures.first, m),
+      ) {
+    final prior = <String, String?>{};
+    for (final (index, measure) in score.measures.indexed) {
+      prior.clear();
+      for (final n in measure.notes) {
+        bars.add(index);
+        if (n.isRest) {
+          naturals.add(false);
+          continue;
+        }
+        final y = ScoreCanvasPainter.getYForNote(n);
+        minY = math.min(minY, y - 12);
+        maxY = math.max(maxY, y + 12);
+        final location = '${n.noteName[0]}${n.octave}';
+        naturals.add(prior[location] != null && n.accidental == null);
+        prior[location] = n.accidental;
+      }
+    }
+  }
+}
+
 class ScoreCanvasPainter extends CustomPainter {
+  static final _layouts = Expando<_StaffIndex>();
+  final ScrollController? viewport;
   final MusicalScore score;
   final int activeNoteIndex;
   final NoteInfo? currentDetectedNote;
@@ -207,6 +245,7 @@ class ScoreCanvasPainter extends CustomPainter {
   final int? rangeEnd;
 
   ScoreCanvasPainter({
+    this.viewport,
     required this.score,
     required this.activeNoteIndex,
     this.currentDetectedNote,
@@ -215,7 +254,7 @@ class ScoreCanvasPainter extends CustomPainter {
     this.bowMarks,
     this.rangeStart = 0,
     this.rangeEnd,
-  });
+  }) : super(repaint: viewport);
 
   static const double staffTop = 85.0;
   static const double lineSpacing = 12.0; // Distance between staff lines
@@ -269,17 +308,22 @@ class ScoreCanvasPainter extends CustomPainter {
     // for the stroke row, slurs, signatures, note names, fingers and cents.
     final height = math.max(110.0, size.height);
     final row = (height / 12).clamp(11.0, 17.0);
-    final changed = score.measures.any((m) => _changedMeter(first, m));
+    final layout = _layouts[score] ??= _StaffIndex(score);
+    final changed = layout.meterChanges;
+    // Leave two extra columns for labels, ties and meter changes at the edges.
+    var from = 0, until = notes.length;
+    final pos = viewport?.positions.singleOrNull;
+    if (pos != null && pos.hasPixels && pos.hasViewportDimension) {
+      final offset = (pos.pixels - firstX) / noteSpacing;
+      from = math.max(0, offset.floor() - 2);
+      until = math.min(
+        notes.length,
+        (offset + pos.viewportDimension / noteSpacing).ceil() + 3,
+      );
+    }
     final top = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
     final bottom = height - row * 3.15;
-    double minY = staffTop - 17;
-    double maxY = staffTop + 4 * lineSpacing + 17;
-    for (final n in notes) {
-      if (n.isRest) continue;
-      final y = getYForNote(n);
-      minY = math.min(minY, y - 12);
-      maxY = math.max(maxY, y + 12);
-    }
+    final minY = layout.minY, maxY = layout.maxY;
     final scale = math.min(1.0, (bottom - top) / (maxY - minY));
     // Keep short screens proportional when even the label bands cannot fit.
     canvas.save();
@@ -293,15 +337,14 @@ class ScoreCanvasPainter extends CustomPainter {
     }
     if (_hasBows) _drawBows(canvas, row);
 
-    final priorAlterations = <String, String?>{};
-    int barIndex = 0;
     final headerY = row * .66;
-    for (int i = 0; i < notes.length; i++) {
+    for (int i = from; i < until; i++) {
       final note = notes[i];
       final x = _x(i);
-      final bar = score.measures[barIndex];
-      if (i == 0 || note.measureNumber != bar.number) {
-        final current = i == 0 ? first : score.measures[++barIndex];
+      final barIndex = layout.bars[i];
+      if (i == 0 || barIndex != layout.bars[i - 1]) {
+        final current = score.measures[barIndex];
+        final bar = i == 0 ? first : score.measures[layout.bars[i - 1]];
         _musicLabel(
           canvas,
           '${current.number}',
@@ -358,11 +401,10 @@ class ScoreCanvasPainter extends CustomPainter {
     final barPaint = Paint()
       ..color = Colors.grey.shade400
       ..strokeWidth = 1.5;
-    for (int i = 0; i < notes.length; i++) {
+    for (int i = from; i < until; i++) {
       final note = notes[i];
       final x = _x(i);
       if (i > 0 && note.measureNumber != notes[i - 1].measureNumber) {
-        priorAlterations.clear();
         canvas.drawLine(
           Offset(x - 26, staffTop),
           Offset(x - 26, staffTop + 4 * lineSpacing),
@@ -373,14 +415,10 @@ class ScoreCanvasPainter extends CustomPainter {
         _drawRest(canvas, x, _ink(note, i), note.durationBeats);
         continue;
       }
-      final location = '${note.noteName[0]}${note.octave}';
-      final natural =
-          priorAlterations[location] != null && note.accidental == null;
-      _drawNote(canvas, note, x, i, natural, scale);
-      priorAlterations[location] = note.accidental;
+      _drawNote(canvas, note, x, i, layout.naturals[i], scale);
     }
     _drawPitchTrajectory(canvas);
-    _drawPitchCandles(canvas);
+    _drawPitchCandles(canvas, from, until);
     canvas.restore();
 
     if (partial) {
@@ -403,7 +441,7 @@ class ScoreCanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
-  bool _changedMeter(ScoreMeasure a, ScoreMeasure b) =>
+  static bool _changedMeter(ScoreMeasure a, ScoreMeasure b) =>
       a.clef != b.clef ||
       a.timeSignatureNumerator != b.timeSignatureNumerator ||
       a.timeSignatureDenominator != b.timeSignatureDenominator;
@@ -591,7 +629,7 @@ class ScoreCanvasPainter extends CustomPainter {
   ///  - Wick/shadow line: full high-low cents range
   ///  - Body rectangle: open-close cents range
   ///  - Green body = pitch improved (close closer to 0 than open), red = drifted
-  void _drawPitchCandles(Canvas canvas) {
+  void _drawPitchCandles(Canvas canvas, int from, int until) {
     if (pitchCandles.isEmpty) return;
 
     // Scale matches trajectory: 0.25 pixels per cent (±12.5px for a quarter tone)
@@ -599,7 +637,7 @@ class ScoreCanvasPainter extends CustomPainter {
 
     for (final candle in pitchCandles) {
       if (!candle.isValid || !_inside(candle.noteIndex)) continue;
-      if (candle.noteIndex < 0 || candle.noteIndex >= score.allNotes.length) {
+      if (candle.noteIndex < from || candle.noteIndex >= until) {
         continue;
       }
 
@@ -919,6 +957,29 @@ class ScoreCanvasPainter extends CustomPainter {
       ..strokeWidth = 1.4;
 
     final dir = noteY >= staffTop + 2 * lineSpacing ? -1.0 : 1.0;
+    if (note.tiedFromPrevious &&
+        index > 0 &&
+        _inside(index - 1) &&
+        _inside(index)) {
+      final left = x - noteSpacing + 6;
+      final previous = getYForNote(score.allNotes[index - 1]);
+      canvas.drawPath(
+        Path()
+          ..moveTo(left, previous - 5 * dir)
+          ..cubicTo(
+            left + 10,
+            previous - 14 * dir,
+            x - 16,
+            noteY - 14 * dir,
+            x - 6,
+            noteY - 5 * dir,
+          ),
+        Paint()
+          ..color = noteColor
+          ..strokeWidth = 1.7
+          ..style = PaintingStyle.stroke,
+      );
+    }
     if (rhythm.base < 4) {
       final sx = x - 5.5 * dir;
       final sy = noteY + dir * 32;
@@ -1014,7 +1075,8 @@ class ScoreCanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant ScoreCanvasPainter oldDelegate) {
-    return oldDelegate.activeNoteIndex != activeNoteIndex ||
+    return oldDelegate.viewport != viewport ||
+        oldDelegate.activeNoteIndex != activeNoteIndex ||
         oldDelegate.rangeStart != rangeStart ||
         oldDelegate.rangeEnd != rangeEnd ||
         oldDelegate.bowMarks != bowMarks ||

@@ -167,6 +167,66 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     );
   }
 
+  Widget _soundFeedback(PracticeDiagnosticReport r) {
+    const shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(12)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        ExpansionTile(
+          dense: true,
+          shape: shape,
+          collapsedShape: shape,
+          backgroundColor: const Color(0xffe5f0e9),
+          collapsedBackgroundColor: const Color(0xffe5f0e9),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          title: DefaultTextStyle(
+            style: const TextStyle(
+              color: _ink,
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+            ),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 5,
+              children: [
+                if (r.rhythmScore case final value?) Text('跟拍 $value%'),
+                if (r.stabilityScore case final value?) Text('长音稳定 $value%'),
+                if (r.gapCount case final value?) Text('衔接间隙 $value 次'),
+              ],
+            ),
+          ),
+          subtitle: const Text('查看计算依据', style: TextStyle(fontSize: 12)),
+          children: [
+            if (r.rhythmScore != null)
+              Text(
+                '跟拍取 ${r.rhythmSamples} 个能分辨起音的音，统计起音没有明显偏晚、长音也未明显偏短的比例。起音晚至少 180 毫秒且达到音长的 22%，或长音发声不足 65%，每音最多扣一次。',
+              ),
+            if (r.stabilityScore != null)
+              Text(
+                '长音稳定取 ${r.stabilitySamples} 个长音，平均计算中段落在自身音高中位数 ±15 音分内的比例。音高偏低也可以很稳定，揉弦会影响结果。',
+              ),
+            if (r.gapCount != null)
+              Text(
+                '在 ${r.gapSamples} 处相邻音之间，连续至少 200 毫秒未识别到音高记为一次间隙。休止和延音连接不计入。',
+              ),
+            const SizedBox(height: 6),
+            const Text('这些指标独立于音准率。只分析声音，无法判断运弓动作。弱音和设备延迟会影响估算。'),
+          ],
+        ),
+        if (r.gapDetail != null && r.focusText != r.gapDetail)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(r.gapDetail!, style: const TextStyle(height: 1.5)),
+          ),
+      ],
+    );
+  }
+
   Widget _rangeButton({
     required int start,
     required int end,
@@ -232,6 +292,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     final r = widget.report;
     final a = r.suggestedStartIndex, b = r.suggestedEndIndex;
     final review = a != null && b != null;
+    final soundFeedback = !_guided && r.hasSoundFeedback;
     final changedTempo = (r.tempoBpm - r.score.tempoBpm).abs() > .01;
     final fingers = r.fingerStats.values.where(
       (s) => s.finger != CelloFinger.open && s.totalNotes > 0,
@@ -335,7 +396,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 ),
                               ),
                             ),
-                          if (!r.hasEvidence)
+                          if (!r.hasEvidence && !soundFeedback)
                             const Text(
                               '本轮未评分，也没有写入档案。请检查麦克风权限，靠近设备拉一个长音，再试一次。',
                               style: TextStyle(height: 1.6),
@@ -346,27 +407,31 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 padding: EdgeInsets.only(bottom: 12),
                                 child: Text('逐音练允许反复尝试，达标进度不计入跟节拍的音准率。'),
                               ),
-                            Wrap(
-                              spacing: 14,
-                              runSpacing: 6,
-                              children: [
-                                Text(
-                                  '达标 ${r.inTuneCount}',
-                                  style: const TextStyle(
-                                    color: _ink,
-                                    fontWeight: FontWeight.bold,
+                            if (!r.hasEvidence)
+                              const Text('以下声音分析仅供本轮参考，未写入档案。')
+                            else
+                              Wrap(
+                                spacing: 14,
+                                runSpacing: 6,
+                                children: [
+                                  Text(
+                                    '达标 ${r.inTuneCount}',
+                                    style: const TextStyle(
+                                      color: _ink,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
-                                ),
-                                Text('偏高 ${r.sharpCount}'),
-                                Text('偏低 ${r.flatCount}'),
-                                Text('未识别 ${r.missedCount}'),
-                              ],
-                            ),
-                            if (r.missedCount > 0)
+                                  Text('偏高 ${r.sharpCount}'),
+                                  Text('偏低 ${r.flatCount}'),
+                                  Text('未识别 ${r.missedCount}'),
+                                ],
+                              ),
+                            if (r.hasEvidence && r.missedCount > 0)
                               const Padding(
                                 padding: EdgeInsets.only(top: 8),
                                 child: Text('跳过或未识别的音只影响覆盖率。'),
                               ),
+                            if (soundFeedback) _soundFeedback(r),
                             const SizedBox(height: 12),
                             if (r.focusText != null) ...[
                               Text(

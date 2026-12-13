@@ -1,3 +1,4 @@
+import '../cello/cello_constants.dart';
 import 'bach_dances.dart';
 import 'study_notation.dart';
 import 'score_model.dart';
@@ -31,7 +32,13 @@ class StudyScores {
       'BWV Anh. 115',
       'C Minor',
       anh115,
-      '把前四小节唱成一个长句，先找降 E 与降 B 的音高。',
+      '开头在 A 弦二把用三指、二指拉降 E 和 D。二指随手回一把到 C。第 9 小节重现时，听两次落点是否相同。',
+      notePositions: const {
+        (1, 1): CelloPosition.second,
+        (1, 2): CelloPosition.second,
+        (9, 1): CelloPosition.second,
+        (9, 2): CelloPosition.second,
+      },
     ),
     _dance(
       4,
@@ -158,8 +165,13 @@ class StudyScores {
       'G Major',
       4,
       76,
-      '先空数两拍再进，句尾第二拍收音。',
+      '先空数两拍再用上弓进。第 6 小节借空弦 A 移到二把，下一个 A 留在 D 弦用四指拉，和刚才的空弦对音。',
       'D3 E3|G3h F#3 E3|D3h B2 C3|D3 B2 E3 C3|D3h E3 F#3|G3 B3 A3 G3|F#3 A3 E3 F#3|G3h',
+      notePositions: const {
+        (6, 4): CelloPosition.second,
+        (7, 1): CelloPosition.second,
+        (7, 2): CelloPosition.second,
+      },
     ),
     _study(
       3,
@@ -168,8 +180,14 @@ class StudyScores {
       'C Major',
       3,
       84,
-      '大跳的上方音少用弓，留给后面回落的四个短音。',
+      '第 3、6 小节的 A 到 G 留在 D 弦三把，用三指和一指连弓。下一弓回到一把，用二指和一指拉 F、E。',
       'G2 E3e D3e C3e B2e|C3 G3e F3e E3e D3e|E3 A3e G3e F3e E3e|D3h.|E3 C4e B3e A3e G3e|F3 A3e G3e F3e E3e|D3 G3e F3e E3e D3e|C3h.',
+      notePositions: const {
+        (3, 2): CelloPosition.third,
+        (3, 3): CelloPosition.third,
+        (6, 2): CelloPosition.third,
+        (6, 3): CelloPosition.third,
+      },
     ),
     _study(
       3,
@@ -178,8 +196,13 @@ class StudyScores {
       'C Minor',
       4,
       76,
-      '每次主题重现都从相同弓段出发。',
+      '第 2 小节一指按 G 弦降 A，手留在半把，转到 D 弦三指 F、一指降 E。拉空弦 D 时准备回一把。',
       'C3 Eb3 D3e C3e G2|Ab2 F3 Eb3 D3|C3 Eb3 D3e C3e G2|C3h G2h|G3 F3 Eb3e F3e G3|Ab3 F3 D3 B2|C3 Eb3 D3e C3e G2|C3w',
+      notePositions: const {
+        (2, 2): CelloPosition.half,
+        (5, 2): CelloPosition.half,
+        (5, 4): CelloPosition.half,
+      },
     ),
     _study(
       3,
@@ -188,7 +211,7 @@ class StudyScores {
       'G Major',
       2,
       62,
-      '用四个十六分音符作内心细分，附点后的小音保持轻巧。',
+      '每拍心里数四下，第四下才换短弓。第 5 小节 D 弦四指 G、三指升 F、一指 E 依次松开，落到空弦 D。',
       'G2e. A2s B2e. D3s|E3e. D3s B2|A2e. B2s C3e. E3s|D3h|G3e. F#3s E3e. D3s|C3e. B2s A2|B2e. C3s D3e. A2s|G2h',
     ),
     _study(
@@ -198,8 +221,9 @@ class StudyScores {
       'G Major',
       3,
       80,
-      '第一拍从容落弓，后两拍减轻，长音保持方向。',
+      '第 6 小节末借空弦 A 移到三把。下一小节在 D 弦用一指拉 G，再用同一指回一把拉 E。最后的 G 改用四指。',
       'D3 G3 F#3|E3 D3 B2|C3e D3e E3 C3|D3h.|B2 D3 G3|A3e B3e C4 A3|G3 E3 F#3|G3h.',
+      notePositions: const {(7, 1): CelloPosition.third},
     ),
     _study(
       3,
@@ -208,8 +232,14 @@ class StudyScores {
       'A Minor',
       4,
       66,
-      '先唱下行纯五度，换弦之前不提前剪短长音。',
+      '第 5 小节从长音 F 移到 D 弦三把，三指 A 连一指 G，再用一指回一把到 E。末句在 G 弦半把听升 G 回 A。',
       'E3h A2 C3|E3. D3e C3 B2|A2 C3 F3 E3|D3h. E3|F3h A3 G3|E3. F3e D3 B2|C3 B2 A2 G#2|A2w',
+      notePositions: const {
+        (5, 2): CelloPosition.third,
+        (5, 3): CelloPosition.third,
+        (7, 3): CelloPosition.half,
+        (8, 1): CelloPosition.half,
+      },
     ),
     _study(
       3,
@@ -218,8 +248,13 @@ class StudyScores {
       'G Major',
       4,
       80,
-      '让低音问句和高音答句各有重心，短音不要提前结束。',
+      '先唱相隔八度的前两小节。第 7 小节借空弦 A 移到二把，在 D 弦用二、一、二指收尾，和一把四指 G 对音。',
       'G2e A2e B2e C3e D3 B2|G3e A3e B3e C4e D4 B3|C4e B3e A3e G3e F#3 E3|D3w|B2e C3e D3e E3e F#3 D3|E3e F#3e G3e A3e B3 G3|D4e C4e B3e A3e G3 F#3|G3w',
+      notePositions: const {
+        (7, 5): CelloPosition.second,
+        (7, 6): CelloPosition.second,
+        (8, 1): CelloPosition.second,
+      },
     ),
     _study(
       4,
@@ -322,6 +357,7 @@ class StudyScores {
     List<String> bars,
     String focus, {
     bool cut = false,
+    Map<(int, int), CelloPosition> notePositions = const {},
   }) => StudyNotation.score(
     book,
     code,
@@ -334,6 +370,7 @@ class StudyScores {
     composer: '$source · 单声部改编',
     meter: cut ? 2 : 3,
     cutTime: cut,
+    notePositions: notePositions,
   );
 
   static MusicalScore _study(
@@ -344,8 +381,9 @@ class StudyScores {
     int beats,
     int tempo,
     String focus,
-    String line,
-  ) => StudyNotation.score(
+    String line, {
+    Map<(int, int), CelloPosition> notePositions = const {},
+  }) => StudyNotation.score(
     book,
     code,
     name,
@@ -355,5 +393,6 @@ class StudyScores {
     line,
     prefix: 'study',
     meter: beats,
+    notePositions: notePositions,
   );
 }

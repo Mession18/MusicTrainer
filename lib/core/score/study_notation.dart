@@ -33,6 +33,9 @@ abstract final class StudyNotation {
     bool cutTime = false,
     int meter = 4,
     Map<int, CelloPosition> positions = const {},
+    // One-based (bar, note) including rests. A local fingering takes
+    // precedence over the same pitch's usual position in this study.
+    Map<(int, int), CelloPosition> notePositions = const {},
   }) {
     final denominator = cutTime
         ? 2
@@ -41,6 +44,7 @@ abstract final class StudyNotation {
         : 4;
     final length = meter * 4 / denominator;
     final measures = <ScoreMeasure>[];
+    final remaining = Map.of(notePositions);
     var beat = 0.0;
     int serial = 1;
     final phrases = bars.split('|');
@@ -66,7 +70,19 @@ abstract final class StudyNotation {
                     _ => 0,
                   };
         final duration = _length[parts[4]]! * (parts[5] == '.' ? 1.5 : 1.0);
-        final preferred = positions[midi];
+        final address = (number, notes.length + 1);
+        final preferred = remaining.remove(address) ?? positions[midi];
+        final fingering = preferred == null
+            ? null
+            : FingerboardMapper.getRecommendedFingering(
+                midi,
+                preferredPosition: preferred,
+              );
+        // The general mapper falls back to another position when the
+        // requested one is unreachable. Never silently change a lesson.
+        if (preferred != null && fingering?.position != preferred) {
+          throw FormatException('Unplayable position in $id at $address');
+        }
         notes.add(
           ScoreNote(
             id: serial++,
@@ -77,12 +93,7 @@ abstract final class StudyNotation {
             durationBeats: duration,
             startBeat: beat,
             measureNumber: number,
-            fingering: preferred == null
-                ? null
-                : FingerboardMapper.getRecommendedFingering(
-                    midi,
-                    preferredPosition: preferred,
-                  ),
+            fingering: fingering,
           ),
         );
         beat += duration;
@@ -105,6 +116,9 @@ abstract final class StudyNotation {
           isPickup: pickup,
         ),
       );
+    }
+    if (remaining.isNotEmpty) {
+      throw FormatException('No note in $id at ${remaining.keys.first}');
     }
     final (stage, stars) = switch (book) {
       1 => ('入门启蒙', 1),

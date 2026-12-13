@@ -7,9 +7,13 @@ class NoteEvidence {
   // PcmPitchProcessor emits a result (including null) per 1,024 input samples.
   static const _frameMs = 1024 * 1000 / 44100;
   final List<double> _cents = [];
+  // Discard the ordered observations with each note. Keep only acoustic
+  // summaries on the score, never the recording or a history of frames.
+  final List<double?> _timeline = [];
+  // Resetting the note clears frames, but pauses and seeks also break the
+  // continuity of adjacent windows, even when the same note is restarted.
+  int _segment = 0;
   int _stable = 0;
-  int _frames = 0, _voicedRun = 0;
-  int? _firstSound;
   int? _heldMidi;
   int _released = 0;
 
@@ -24,11 +28,8 @@ class NoteEvidence {
       return false;
     }
     _heldMidi = null;
-    if (!wait) {
-      _frames++;
-      _voicedRun = cents == null ? 0 : _voicedRun + 1;
-      if (_voicedRun == 3) _firstSound ??= _frames - 3;
-    }
+    // One extra frame is a sentinel for a truncated window.
+    if (!wait && _timeline.length <= 4096) _timeline.add(cents);
     if (cents == null) {
       _stable = 0;
       return false;
@@ -52,6 +53,7 @@ class NoteEvidence {
     bool wait = false,
     bool complete = true,
   }) {
+    if (!complete) _segment++;
     if (note.isRest) return;
     note.resetEvaluation();
     // A pause/seek can leave enough frames to report a pitch, without a
@@ -60,9 +62,8 @@ class NoteEvidence {
     final requiredFrames = (durationMs * .2 / _frameMs).ceil().clamp(2, 4096);
     if (_cents.length < (wait ? 7 : requiredFrames)) return;
     final samples = wait ? _cents.sublist(_cents.length - 7) : _cents;
-    samples.sort();
-    final median =
-        (samples[(samples.length - 1) ~/ 2] + samples[samples.length ~/ 2]) / 2;
+    final median = _median(samples);
+    if (complete && !wait) _measureSound(note, durationMs, median);
     final correct = samples.where((x) => x.abs() <= 10).length;
     if ((!wait || _stable >= 7) &&
         median.abs() <= 10 &&
@@ -75,31 +76,90 @@ class NoteEvidence {
       note.evaluationStatus = median > 0 ? PitchStatus.sharp : PitchStatus.flat;
       note.detectedCents = median;
     }
-    // Do not infer timing from a paused/seeked note, a short articulation,
-    // a truncated frame buffer, or an unusually sparse/bursty input stream.
-    final observedMs = _frames * _frameMs;
-    final first = _firstSound;
-    if (wait ||
-        !complete ||
-        first == null ||
-        _frames > 4096 ||
+  }
+
+  static double _median(List<double> samples) {
+    samples.sort();
+    return (samples[(samples.length - 1) ~/ 2] + samples[samples.length ~/ 2]) /
+        2;
+  }
+
+  void _measureSound(ScoreNote note, double durationMs, double median) {
+    final frames = _timeline.length;
+    final observedMs = frames * _frameMs;
+    if (frames > 4096 ||
         durationMs < 500 ||
-        (observedMs - durationMs).abs() > durationMs * .15) {
+        (observedMs - durationMs).abs() > durationMs * .15 ||
+        _cents.length < frames * .4) {
       return;
     }
-    final sound = _cents.length / _frames;
+
+    // A ringing preceding note delays the arrival of the new pitch, but
+    // does not mean there was a gap. Compare with this note's own centre,
+    // so a consistently sharp or flat pitch can still arrive on time.
+    int? first, onset;
+    int last = 0, run = 0, near = 0, supported = 0, nearCount = 0;
+    for (var i = 0; i < frames; i++) {
+      final cents = _timeline[i];
+      run = cents == null ? 0 : run + 1;
+      near = cents != null && (cents - median).abs() <= 60 ? near + 1 : 0;
+      if (near > 0) nearCount++;
+      if (run >= 3) {
+        first ??= i - 2;
+        last = i + 1;
+        supported += run == 3 ? 3 : 1;
+      }
+      if (near == 3) onset ??= i - 2;
+    }
+    // Scattered detections cannot distinguish weak playing from dropouts.
+    if (first == null || onset == null || supported < (last - first) * .8) {
+      return;
+    }
+    final sound = supported / frames;
+    if (sound < .4 || nearCount < supported * .6) return;
+    final long = note.durationBeats >= 1.5;
+    note.soundWindow = (
+      segment: _segment,
+      leadingMs: (first * _frameMs).round(),
+      trailingMs: ((frames - last) * _frameMs).round(),
+      centerCents: note.midi * 100 + median,
+      stability:
+          long &&
+              durationMs >= 1000 &&
+              sound >= .7 &&
+              (last - onset) >= frames * .7
+          ? _stability(onset, last)
+          : null,
+    );
+    if (note.tiedFromPrevious) return;
     note.timing = (
       soundFraction: sound,
-      late: first * _frameMs >= 180 && first >= _frames * .22,
-      short: note.durationBeats >= 1.5 && durationMs >= 800 && sound < .65,
+      late: onset * _frameMs >= 180 && onset >= frames * .22,
+      short: long && durationMs >= 800 && sound < .65,
     );
+  }
+
+  int? _stability(int first, int last) {
+    // Omit attack and release. A steady off-pitch note is still steady.
+    final trim = ((last - first) * .15).round();
+    final body = _timeline
+        .getRange(first + trim, last - trim)
+        .whereType<double>()
+        .toList();
+    if (body.length < 20) return null;
+    final center = _median(body);
+    // Large jumps can be octave errors or multiple sources.
+    if (body.where((x) => (x - center).abs() > 80).length > body.length * .2) {
+      return null;
+    }
+    final close = body.where((x) => (x - center).abs() <= 15).length;
+    return (100 * close / body.length).round();
   }
 
   void reset({bool keepHeld = false}) {
     _cents.clear();
+    _timeline.clear();
     _stable = 0;
-    _frames = _voicedRun = 0;
-    _firstSound = null;
     if (!keepHeld) {
       _heldMidi = null;
       _released = 0;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/score/daily_plan_store.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/sample_scores.dart';
@@ -6,6 +7,7 @@ import '../core/score/score_model.dart';
 import '../core/score/study_books.dart';
 import 'bowing_screen.dart';
 import 'curriculum_screen.dart';
+import 'daily_plan_screen.dart';
 import 'history_screen.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
@@ -22,7 +24,23 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  final _daily = DailyPlanStore(PracticeHistoryManager());
+  late final AppLifecycleListener _lifecycle;
   int index = 0;
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _daily.refresh);
+    _daily.initialize();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _daily.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: switch (index) {
@@ -30,7 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
       2 => const _Tools(),
       3 => const ScoreLibraryView(),
       4 => const PracticeHistoryScreen(),
-      _ => _Today(onTab: (i) => setState(() => index = i)),
+      _ => _Today(daily: _daily, onTab: (i) => setState(() => index = i)),
     },
     bottomNavigationBar: NavigationBar(
       selectedIndex: index,
@@ -66,11 +84,12 @@ String _bars(MusicalScore score, int start, int end) {
 }
 
 class _Today extends StatelessWidget {
+  final DailyPlanStore daily;
   final ValueChanged<int> onTab;
-  const _Today({required this.onTab});
+  const _Today({required this.daily, required this.onTab});
   @override
   Widget build(BuildContext context) {
-    final history = PracticeHistoryManager();
+    final history = daily.history;
     return Scaffold(
       appBar: AppBar(
         title: const Text('今日练琴'),
@@ -87,10 +106,7 @@ class _Today extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
           child: ListenableBuilder(
-            listenable: Listenable.merge([
-              history.changeNotifier,
-              PracticeBookmark.current,
-            ]),
+            listenable: Listenable.merge([daily, PracticeBookmark.current]),
             builder: (context, _) {
               final records = history.records;
               final last = records.firstOrNull;
@@ -118,7 +134,10 @@ class _Today extends StatelessWidget {
                   : _bars(score, start, end);
               final today = records
                   .where(
-                    (r) => DateUtils.isSameDay(r.timestamp, DateTime.now()),
+                    (r) => DateUtils.isSameDay(
+                      r.timestamp.toLocal(),
+                      daily.plan.day,
+                    ),
                   )
                   .fold<int>(0, (s, r) => s + r.durationSeconds);
               return ListView(
@@ -199,7 +218,9 @@ class _Today extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 12),
+                  DailyPlanEntry(daily),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       const Expanded(

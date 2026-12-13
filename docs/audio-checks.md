@@ -17,9 +17,21 @@
 ```sh
 flutter test test/audio_engine_test.dart test/recording_session_test.dart
 flutter test test/history_diagnostics_test.dart test/small_screen_test.dart
+flutter test test/midi_import_test.dart test/score_import_history_test.dart test/import_screen_test.dart
+flutter test test/acoustic_feedback_test.dart test/book_three_phrases_test.dart test/daily_plan_test.dart test/bow_painter_test.dart
 ```
 
 测试包括合成信号的音准误差、长音和重复音的波形、休止与循环边界、播放器取消和恢复、权限弹窗期间退出、原生录音流中断、回听的长度与清除。模拟录音流走实际音高分析代码。测试无法代替手机扬声器、蓝牙路由和真实琴声的听感检查。
+
+## v1.5.0 自选谱与跟拍检查
+
+- 从「曲谱 → 导入」选择 [Riverside.mid](../examples/Riverside.mid)。试听大提琴后改选钢琴低音，原示范应停止，麦克风保持关闭。切回大提琴，听第 1、2 小节交界的 B3。跨线时只有一次起音，单独从第二小节开始应听到新的起音。测试会把同音跨线的波形和不分小节的长音做比较。
+- 在「每日计划」把第 3 项换成这份谱，关闭重开后应保留当天选择。跟拍时打开节拍器，退出到后台。Android 应释放播放和录音，回来仍处于暂停。对比耳机和外放，留意延迟、串音及切换声部后是否有残留声音。
+- 跟拍报告中的起音偏晚要求延后至少 180 毫秒且达到音长的 22%。长音偏短按发声占比不足 65% 计算。长音稳定比较中段与自身音高中位数的差值。衔接间隙检查相邻音之间连续至少 200 毫秒未识别出音高的情况。休止、延音线和暂停应隔开判断。试拉揉弦、弱奏和慢换弓，对比回听。设备延迟也会影响结果，不能据此判断抢拍或实际弓法。
+
+版本检查采用 Android 模拟器，从 v1.4.0 覆盖升级，核对系统选文件、MIDI 分轨预览和跟拍、MuseScore 导入和示范、每日换曲和后台释放。另用 800 小节、6400 音的合成 MIDI 检查长谱导入与跳转。模拟器关闭了宿主音频，未测实际听感。自动化测试用模拟 PCM 通过应用的音高检测，并检查长谱局部绘制与整谱同一区域的图像一致。
+
+MuseScore 兼容检查使用上游的 [anacrusic.mscz](https://github.com/musescore/MuseScore/blob/4c62a8532af9c4e20c377ea609386d8e60577807/vtest/scores/anacrusic.mscz) 和 [beams-24.mscz](https://github.com/musescore/MuseScore/blob/4c62a8532af9c4e20c377ea609386d8e60577807/vtest/scores/beams-24.mscz)。两个原包与包内的 MSCX 各自匹配，分别为 6 小节 14 音和 10 小节 30 音。测试样本未随应用分发。MIDI 格式参考 [MIDI Association 的标准 MIDI 文件说明](https://midi.org/standard-midi-files)与 [SMF 字段说明](https://midi.community/docs/smf/)。
 
 ## v1.4.0 分句检查
 

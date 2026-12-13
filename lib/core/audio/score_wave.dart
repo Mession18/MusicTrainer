@@ -87,8 +87,22 @@ class ScoreWave {
     };
     for (var i = 0; i < notes.length; i++) {
       final n = notes[i];
+      final attackIndex = i;
       final start = _sample(n.startBeat - origin);
-      final stop = _sample(n.startBeat + n.durationBeats - origin);
+      // A tie crosses a printed bar line but produces only one attack.
+      // Operate on the selected slice, so A can also start inside a tie.
+      while (!n.isRest &&
+          i + 1 < notes.length &&
+          notes[i + 1].tiedFromPrevious &&
+          notes[i + 1].midi == n.midi &&
+          (notes[i].startBeat + notes[i].durationBeats - notes[i + 1].startBeat)
+                  .abs() <
+              1e-6) {
+        i++;
+      }
+      final stop = _sample(
+        notes[i].startBeat + notes[i].durationBeats - origin,
+      );
       if (start < 0 || stop <= start) {
         throw ArgumentError('音符起点或时值无效');
       }
@@ -148,7 +162,7 @@ class ScoreWave {
             );
       final accented = n.startBeat == downbeats[n.measureNumber];
       final dynamics = expressive
-          ? (accented ? 1.04 : .94) + .07 * math.sin(i * 1.18)
+          ? (accented ? 1.04 : .94) + .07 * math.sin(attackIndex * 1.18)
           : 1.0;
       final finger = n.recommendedFingering?.finger.number;
       final open = finger == null
@@ -158,13 +172,16 @@ class ScoreWave {
         frequency: NoteConverter.midiToFrequency(n.midi),
         rate: sampleRate,
         frames: duration + tail,
-        variant: startIndex + i,
+        variant: startIndex + attackIndex,
         attack: attack,
         release: release,
         gain: volume * dynamics,
         short: short && !connected,
         legato: connected,
-        reattack: i > 0 && fadeIn > 0 && notes[i - 1].midi == n.midi,
+        reattack:
+            attackIndex > 0 &&
+            fadeIn > 0 &&
+            notes[attackIndex - 1].midi == n.midi,
         vibrato: expressive && !open,
         swell: expressive && !short,
       );

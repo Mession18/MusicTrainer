@@ -6,6 +6,7 @@ import 'package:cello_practice/core/score/phrase_plan.dart';
 import 'package:cello_practice/core/score/sample_scores.dart';
 import 'package:cello_practice/core/score/score_model.dart';
 import 'package:cello_practice/ui/sheet_music_painter.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -215,6 +216,94 @@ void main() {
       },
     );
   }
+
+  testWidgets('long score scroll preserves accidentals, ties and hit testing', (
+    tester,
+  ) async {
+    final score = MusicalScore(
+      id: 'long',
+      title: 'Long score',
+      composer: '',
+      measures: [
+        for (var bar = 0; bar < 10; bar++)
+          ScoreMeasure(
+            number: bar + 1,
+            notes: [
+              for (var i = 0; i < 16; i++)
+                ScoreNote(
+                  id: 16 * bar + i,
+                  midi: i == 0
+                      ? 54
+                      : i == 12 || i == 13
+                      ? 53
+                      : 52,
+                  noteName: i == 0
+                      ? 'F#'
+                      : i == 12 || i == 13
+                      ? 'F'
+                      : 'E',
+                  octave: 3,
+                  tiedFromPrevious: i == 13,
+                  startBeat: bar * 4.0 + i * .25,
+                  durationBeats: .25,
+                  measureNumber: bar + 1,
+                ),
+            ],
+          ),
+      ],
+    );
+    final taps = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 190,
+            child: SheetMusicWidget(
+              score: score,
+              activeNoteIndex: 0,
+              onNoteTapped: taps.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    const target = 16 * 6 + 12;
+    const offset = target * ScoreCanvasPainter.noteSpacing;
+    scroll.position.jumpTo(offset);
+    await tester.pumpAndSettle();
+    final origin = tester.getTopLeft(find.byType(SheetMusicWidget));
+    await tester.tapAt(origin + const Offset(85, 75));
+    expect(taps, [target]);
+
+    final painter = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((w) => w.painter)
+        .whereType<ScoreCanvasPainter>()
+        .single;
+    expect(painter.viewport?.offset, offset);
+    Future<Uint8List> section(ScoreCanvasPainter p) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..translate(-offset, 0);
+      p.paint(canvas, const Size(9500, 190));
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(320, 190);
+      final data = await image.toByteData();
+      image.dispose();
+      picture.dispose();
+      return data!.buffer.asUint8List();
+    }
+
+    final match = await tester.runAsync(() async {
+      final clipped = await section(painter);
+      final full = await section(
+        ScoreCanvasPainter(score: score, activeNoteIndex: 0),
+      );
+      return listEquals(clipped, full);
+    });
+    expect(match, isTrue);
+  });
 
   testWidgets('Compact range permits both endpoints but ignores outside taps', (
     tester,

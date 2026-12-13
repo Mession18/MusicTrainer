@@ -1,9 +1,9 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../core/score/phrase_plan.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
 import '../core/score/study_books.dart';
+import 'import_score_screen.dart';
 import 'phrase_picker.dart';
 import 'practice_screen.dart';
 
@@ -119,7 +119,7 @@ class _SuzukiScreenState extends State<SuzukiScreen> {
       title: const Text('怎样使用伴学'),
       scrollable: true,
       content: const Text(
-        '按 Alfred Music 大提琴第 1–10 册的曲目查找。个别乐章单列，版本和序号可能与手边的书不同。\n\n第 1、2 册的内置谱可以点「分句练习」选一句。先听示范、跟唱，再逐音找准指位，最后跟节拍。技巧预备练的是相应动作，旋律可能不同。\n\n可关联自己有权使用的单声部乐谱，文件只保存在本机。复习勾选由你自己确认，和演奏成绩分开记录。\n\n这是独立的伴学工具，未收录出版社教材原页、专属编曲或配套录音。',
+        '按 Alfred Music 大提琴第 1–10 册的曲目查找。个别乐章单列，版本和序号可能与手边的书不同。\n\n前 3 册的内置谱可以点「分句练习」选一句。先听示范、跟唱，再逐音找准指位，最后跟节拍。技巧预备练的是相应动作，旋律可能不同。\n\n可关联自己有权使用的单声部乐谱，文件只保存在本机。复习勾选由你自己确认，和演奏成绩分开记录。\n\n这是独立的伴学工具，未收录出版社教材原页、专属编曲或配套录音。',
         style: TextStyle(height: 1.5),
       ),
       actions: [
@@ -448,7 +448,7 @@ class _StudyPageState extends State<_StudyPage> {
               const Text('关联自己的谱', style: _heading),
               const SizedBox(height: 6),
               const Text(
-                '选择有权使用的单声部大提琴谱。支持 MusicXML 和 MuseScore，文件仅保存在本机。',
+                '可导入有权使用的 MuseScore、MusicXML 或 MIDI 文件。选一条旋律跟练，文件仅保存在本机。',
                 style: _small,
               ),
               const SizedBox(height: 14),
@@ -472,7 +472,7 @@ class _StudyPageState extends State<_StudyPage> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(s.title),
                     subtitle: Text(
-                      '${s.measures.length} 小节 · ${s.keySignature}',
+                      '${s.composer} · ${s.measures.length} 小节 · ${s.keySignature}',
                     ),
                     trailing: const Icon(Icons.add_link),
                     onTap: () => Navigator.pop(context, s.id),
@@ -488,17 +488,8 @@ class _StudyPageState extends State<_StudyPage> {
     try {
       String? id = selected == 'unlink' ? null : selected;
       if (selected == 'file') {
-        final files = await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['mscz', 'mscx', 'xml', 'mxl', 'musicxml'],
-        );
-        if (!mounted || files.isEmpty) return;
-        final file = files.first;
-        final score = await _history.importScore(
-          await file.readAsBytes(),
-          file.name,
-        );
-        if (!mounted) return;
+        final score = await pickPracticeScore(context, link: true);
+        if (!mounted || score == null) return;
         id = score.id;
       }
       _history.linkStudy(piece.key, id);
@@ -533,7 +524,7 @@ class _StudyPageState extends State<_StudyPage> {
         builder: (_) => PracticeScreen(
           initialScore: score,
           initialMode: mode,
-          initialRangeStart: phrase?.start,
+          initialRangeStart: phrase?.start ?? score.importStart,
           initialRangeEnd: phrase?.end,
           initialIndex: phrase?.start ?? 0,
         ),

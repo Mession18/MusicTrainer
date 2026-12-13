@@ -1,8 +1,8 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../core/score/cello_curriculum.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
+import 'import_score_screen.dart';
 import 'practice_screen.dart';
 
 class ScoreLibraryView extends StatefulWidget {
@@ -26,17 +26,8 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
   Future<void> _import() async {
     setState(() => _isImporting = true);
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['mscz', 'mscx', 'musicxml', 'xml', 'mxl'],
-      );
-      if (!mounted || files.isEmpty) return;
-      final file = files.first;
-      final score = await _history.importScore(
-        await file.readAsBytes(),
-        file.name,
-      );
-      if (!mounted) return;
+      final score = await pickPracticeScore(context);
+      if (!mounted || score == null) return;
       _search.clear();
       _stage = '我的导入';
       _open(score);
@@ -53,12 +44,48 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     }
   }
 
+  Future<void> _remove(MusicalScore score) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('从曲谱库移除？'),
+        content: Text(
+          '《${score.title}》\n${score.composer}\n\n将移除这份旋律的本地副本。原文件和练习记录会保留，重新导入相同文件的同一旋律后可以继续使用。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _history.removeImport(score.id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法移除本地副本，请重试。')));
+      }
+    }
+  }
+
   void _open(MusicalScore score) {
     FocusScope.of(context).unfocus();
     Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => PracticeScreen(initialScore: score),
+        builder: (_) => PracticeScreen(
+          initialScore: score,
+          initialRangeStart: score.importStart,
+        ),
       ),
     );
   }
@@ -135,10 +162,10 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                       children: [
                         for (final stage in [
                           '全部曲目',
+                          '我的导入',
                           '铃木伴学',
                           '自编练习',
                           '独立改编',
-                          '我的导入',
                           ...CelloCurriculumManager.stageFilters.skip(1),
                         ])
                           Padding(
@@ -175,11 +202,11 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                     if (_stage == '我的导入' &&
                         _history.importedScores.isEmpty) ...[
                       const Text(
-                        '可导入 MuseScore 或 MusicXML 乐谱',
+                        '可导入 MuseScore、MusicXML 和 MIDI',
                         textAlign: TextAlign.center,
                       ),
                       const Text(
-                        'MSCZ · MSCX · MusicXML · MXL · XML',
+                        'MSCZ · MSCX · MusicXML · MXL · XML · MID · MIDI',
                         textAlign: TextAlign.center,
                       ),
                       TextButton(
@@ -222,7 +249,7 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${s.stageLevel}   ·   ${s.measures.length} 小节   ·   ${s.tempoBpm.round()} BPM',
+                    '${s.id.startsWith('import_') && s.tags.isNotEmpty ? s.tags.first : s.stageLevel}   ·   ${s.measures.length} 小节   ·   ${s.tempoBpm.round()} BPM',
                     style: const TextStyle(
                       color: Color(0xff476758),
                       fontSize: 13,
@@ -247,11 +274,24 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
               ),
             ),
             const SizedBox(width: 10),
-            const Icon(
-              Icons.play_circle_outline,
-              color: Color(0xff173f37),
-              size: 30,
-            ),
+            if (s.id.startsWith('import_'))
+              PopupMenuButton<String>(
+                tooltip: '管理导入谱',
+                onSelected: (action) {
+                  if (action == 'remove') _remove(s);
+                  if (action == 'practice') _open(s);
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'practice', child: Text('打开练习')),
+                  PopupMenuItem(value: 'remove', child: Text('移除本地副本')),
+                ],
+              )
+            else
+              const Icon(
+                Icons.play_circle_outline,
+                color: Color(0xff173f37),
+                size: 30,
+              ),
           ],
         ),
       ),

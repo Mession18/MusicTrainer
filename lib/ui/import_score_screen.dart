@@ -1,0 +1,418 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../core/audio/score_wave.dart';
+import '../core/audio/tone_audio_service.dart';
+import '../core/score/import_part.dart';
+import '../core/score/practice_history_manager.dart';
+import '../core/score/score_import.dart';
+import '../core/score/score_model.dart';
+import 'sheet_music_painter.dart';
+
+/// Both the music library and the study-book attachment flow go through this
+/// preview. Android providers may assign MSCZ/MXL a generic binary MIME type.
+Future<MusicalScore?> pickPracticeScore(
+  BuildContext context, {
+  bool link = false,
+}) async {
+  final mobile =
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+  final files = await FilePicker.pickFiles(
+    type: mobile ? FileType.any : FileType.custom,
+    allowedExtensions: mobile ? null : ScoreImport.extensions,
+    dialogTitle: '选择 MuseScore、MusicXML 或 MIDI 文件',
+  );
+  if (files.isEmpty || !context.mounted) return null;
+  final file = files.single;
+  if (!ScoreImport.extensions.contains(file.extension?.toLowerCase())) {
+    throw const FormatException(
+      '请选择 .mscz、.mscx、.musicxml、.mxl、.xml、.mid 或 .midi 乐谱。',
+    );
+  }
+  if ((await file.length() ?? 0) > ScoreImport.maxBytes) {
+    throw const FormatException('文件超过 12 MB，请按乐章拆分再试。');
+  }
+  final source = await ScoreImport.read(await file.readAsBytes(), file.name);
+  if (!context.mounted) return null;
+  final part = await Navigator.of(context).push<ImportPart>(
+    MaterialPageRoute(
+      builder: (_) => ImportScoreScreen(source: source, link: link),
+    ),
+  );
+  if (!context.mounted || part == null) return null;
+  return PracticeHistoryManager().addImport(source, part);
+}
+
+class ImportScoreScreen extends StatefulWidget {
+  final ScoreImport source;
+  final bool link;
+  const ImportScoreScreen({super.key, required this.source, this.link = false});
+  @override
+  State<ImportScoreScreen> createState() => _ImportScoreState();
+}
+
+class _ImportScoreState extends State<ImportScoreScreen> {
+  final tones = ToneAudioService();
+  late final AppLifecycleListener life;
+  late final List<StreamSubscription<dynamic>> _listeners;
+  late ImportPart part = _preferred();
+  MusicalScore get score => part.score!;
+  late int index = _first;
+  late int _first = score.allNotes.indexWhere((n) => !n.isRest);
+  late int _end = _previewEnd();
+  int _revision = 0;
+  bool _playing = false;
+  String? _warning;
+  final scroll = ScrollController();
+
+  ImportPart _preferred() {
+    final available = widget.source.parts.where((p) => p.score != null);
+    return available
+            .where(
+              (p) => RegExp(
+                r'大提琴|cello|violoncelle',
+                caseSensitive: false,
+              ).hasMatch(p.label),
+            )
+            .firstOrNull ??
+        available.first;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    life = AppLifecycleListener(onHide: _stop);
+    _listeners = [
+      tones.onScorePositionChanged.listen(_move),
+      tones.onScorePlayerComplete.listen((_) => _stop()),
+      tones.onPlaybackError.listen((msg) {
+        if (_playing && mounted) {
+          _warning = msg;
+          _stop();
+        }
+      }),
+    ];
+  }
+
+  @override
+  void dispose() {
+    life.dispose();
+    scroll.dispose();
+    for (final sub in _listeners) {
+      sub.cancel();
+    }
+    _revision++;
+    if (_playing) unawaited(tones.stop());
+    super.dispose();
+  }
+
+  void _stop() {
+    if (!mounted || !_playing) return;
+    _revision++;
+    setState(() {
+      _playing = false;
+      index = _first;
+    });
+    unawaited(tones.stop());
+  }
+
+  int _previewEnd() {
+    final notes = score.allNotes, first = _first;
+    final until = notes[first].startBeat + score.tempoBpm / 5;
+    var last = first;
+    while (last + 1 < notes.length &&
+        notes[last + 1].startBeat + notes[last + 1].durationBeats <= until) {
+      last++;
+    }
+    return last;
+  }
+
+  void _move(Duration time) {
+    if (!mounted || !_playing) return;
+    final notes = score.allNotes;
+    final beat =
+        notes[_first].startBeat +
+        scoreBeatAt(time, score.tempoBpm, 0, loop: false);
+    var current = index;
+    while (current < _end && notes[current + 1].startBeat <= beat) {
+      current++;
+    }
+    if (current != index) setState(() => index = current);
+  }
+
+  Future<void> _listen() async {
+    if (_playing) {
+      _stop();
+      return;
+    }
+    final token = ++_revision;
+    setState(() {
+      _playing = true;
+      _warning = null;
+    });
+    final ok = await tones.playScore(
+      score,
+      tempoBpm: score.tempoBpm,
+      startIndex: _first,
+      endIndex: _end,
+      expressive: true,
+      volume: .82,
+    );
+    if (mounted && token == _revision && !ok) {
+      _warning = tones.lastError ?? '试听中断，请重试。';
+      _stop();
+    }
+  }
+
+  Future<void> _choose() async {
+    _stop();
+    final result = await showModalBottomSheet<ImportPart>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .74,
+          ),
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+            itemCount: widget.source.parts.length + 1,
+            itemBuilder: (context, i) {
+              if (i == 0) {
+                return const Padding(
+                  padding: EdgeInsets.fromLTRB(10, 0, 10, 12),
+                  child: Text(
+                    '选择要练的旋律',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+                  ),
+                );
+              }
+              final item = widget.source.parts[i - 1];
+              final s = item.score;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: part == item
+                      ? const Color(0xffdceee3)
+                      : const Color(0xfff6f7f3),
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    leading: Icon(
+                      s == null
+                          ? Icons.block
+                          : part == item
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                    ),
+                    title: Text(
+                      item.label,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      s == null
+                          ? item.error!
+                          : '${s.totalNotesCount} 音 · ${s.measures.length} 小节 · ${s.tempoBpm.round()} BPM',
+                    ),
+                    enabled: s != null,
+                    onTap: s == null
+                        ? null
+                        : () => Navigator.pop(context, item),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      part = result;
+      _first = score.allNotes.indexWhere((n) => !n.isRest);
+      _end = _previewEnd();
+      index = _first;
+      _warning = null;
+    });
+    if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = widget.source.parts.length;
+    final existing =
+        PracticeHistoryManager().findScore(widget.source.idFor(part)) != null;
+    final notes = score.allNotes;
+    final first = notes[_first];
+    final meter = score.measures.first;
+    final ink = Theme.of(context).colorScheme.primary;
+    return Scaffold(
+      appBar: AppBar(title: const Text('导入乐谱')),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ListView(
+                    controller: scroll,
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
+                    children: [
+                      Text(
+                        '${score.tags.first}   /   ${widget.source.name}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xff536c61),
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        score.title,
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                          height: 1.3,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${score.measures.length} 小节   ·   ${score.totalNotesCount} 音   ·   ${meter.timeSignatureNumerator}/${meter.timeSignatureDenominator}   ·   ${score.tempoBpm.round()} BPM',
+                      ),
+                      const SizedBox(height: 16),
+                      Material(
+                        borderRadius: BorderRadius.circular(15),
+                        clipBehavior: Clip.antiAlias,
+                        color: const Color(0xffdceee3),
+                        child: ListTile(
+                          title: Text(
+                            part.label,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: ink,
+                            ),
+                          ),
+                          subtitle: choices == 1
+                              ? null
+                              : Text('共 $choices 项 · 点击切换旋律'),
+                          trailing: choices == 1
+                              ? const Icon(Icons.check_circle_outline)
+                              : const Icon(Icons.expand_more),
+                          onTap: choices == 1 ? null : _choose,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 6, 0),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '第 ${notes[index].measureNumber} 小节',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                  Flexible(
+                                    child: TextButton.icon(
+                                      onPressed: _listen,
+                                      icon: Icon(
+                                        _playing
+                                            ? Icons.stop_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
+                                      label: Text(_playing ? '停止' : '试听开头'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(
+                              height: 190,
+                              child: SheetMusicWidget(
+                                key: ValueKey(part.key),
+                                score: score,
+                                activeNoteIndex: index,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      if (part.notice case final message?)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            message,
+                            style: const TextStyle(
+                              color: Color(0xff914414),
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      if (notes.any(
+                        (n) => !n.isRest && n.recommendedFingering == null,
+                      ))
+                        const Text('部分音符没有推荐指法，请按谱自行选择把位。'),
+                      if (_warning case final warning?) Text(warning),
+                      if (existing)
+                        const Text('这份旋律已在「我的导入」，可以直接使用。')
+                      else
+                        Text(
+                          '从第 ${first.measureNumber} 小节的 ${first.displayName} 开始试听。导入后可听示范、逐音练或跟节拍，文件仅保存在本机。',
+                          style: const TextStyle(
+                            height: 1.55,
+                            color: Color(0xff475f55),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      _stop();
+                      Navigator.pop(context, part);
+                    },
+                    icon: Icon(
+                      widget.link ? Icons.link : Icons.music_note_rounded,
+                    ),
+                    label: Text(
+                      widget.link
+                          ? (existing ? '关联这份谱' : '导入并关联')
+                          : (existing ? '打开练习' : '导入并练习'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

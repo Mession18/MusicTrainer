@@ -118,8 +118,17 @@ class PracticeDiagnosticReport {
   final int timedCount;
   final int lateCount;
   final int shortCount;
+  final int? rhythmScore;
+  final int? stabilityScore;
+  final int? gapCount;
+  final int rhythmSamples;
+  final int stabilitySamples;
+  final int gapSamples;
+  final String? gapDetail;
   int get recognizedCount => inTuneCount + sharpCount + flatCount;
   bool get hasEvidence => recognizedCount > 0;
+  bool get hasSoundFeedback =>
+      rhythmScore != null || stabilityScore != null || gapCount != null;
 
   const PracticeDiagnosticReport({
     this.suggestedStartIndex,
@@ -137,6 +146,13 @@ class PracticeDiagnosticReport {
     this.timedCount = 0,
     this.lateCount = 0,
     this.shortCount = 0,
+    this.rhythmScore,
+    this.stabilityScore,
+    this.gapCount,
+    this.rhythmSamples = 0,
+    this.stabilitySamples = 0,
+    this.gapSamples = 0,
+    this.gapDetail,
     required this.score,
     required this.totalNotes,
     required this.inTuneCount,
@@ -154,6 +170,67 @@ class PracticeDiagnosticReport {
     required this.diagnostics,
     required this.priorityRecommendations,
   });
+}
+
+bool _adjacent(ScoreNote a, ScoreNote b) =>
+    !a.isRest &&
+    !b.isRest &&
+    !b.tiedFromPrevious &&
+    (a.startBeat + a.durationBeats - b.startBeat).abs() < .00001;
+
+/// Independent of target-pitch accuracy. Never bridge an excluded note,
+/// a rest, a tied continuation or the boundaries of a selected range.
+class _SoundFeedback {
+  int rhythmSamples = 0, onTime = 0;
+  int stabilitySamples = 0, stabilityTotal = 0;
+  int gapSamples = 0, gaps = 0, longestMs = 0;
+  int? longestAt, unsteadyAt;
+  int _lowest = 75;
+
+  int? get rhythmScore =>
+      rhythmSamples < 2 ? null : (100 * onTime / rhythmSamples).round();
+  int? get stabilityScore => stabilitySamples == 0
+      ? null
+      : (stabilityTotal / stabilitySamples).round();
+
+  void add(List<ScoreNote> notes, int start, int i) {
+    final note = notes[i];
+    final sound = note.soundWindow;
+    if (!note.isEvaluated || note.isRest || sound == null) return;
+    if (sound.stability case final value?) {
+      stabilitySamples++;
+      stabilityTotal += value;
+      if (value < _lowest) {
+        _lowest = value;
+        unsteadyAt = i;
+      }
+    }
+
+    final timing = note.timing;
+    if (timing == null || note.tiedFromPrevious) return;
+    if (i > start && _adjacent(notes[i - 1], note)) {
+      final prev = notes[i - 1];
+      final left = prev.soundWindow;
+      if (prev.isEvaluated && left != null && left.segment == sound.segment) {
+        final gap = left.trailingMs + sound.leadingMs;
+        gapSamples++;
+        if (gap >= 200) {
+          gaps++;
+          if (gap > longestMs) {
+            longestMs = gap;
+            longestAt = i;
+          }
+        }
+        // One sustained pitch is not evidence of a second attack, even if
+        // the printed pitch changed. Require a break of at least two frames.
+        if (gap < 46 && (left.centerCents - sound.centerCents).abs() < 50) {
+          return;
+        }
+      }
+    }
+    rhythmSamples++;
+    if (!timing.late && !timing.short) onTime++;
+  }
 }
 
 /// Each note contributes once, even after a seek or a loop. Pitch accuracy
@@ -182,13 +259,17 @@ class PracticeDiagnosticEngine {
     bool joined(int i) {
       if (i < start || i + 1 > end) return false;
       final left = notes[i], right = notes[i + 1];
+      if (left.soundWindow != null &&
+          right.soundWindow != null &&
+          left.soundWindow!.segment != right.soundWindow!.segment) {
+        return false;
+      }
       for (final n in [left, right]) {
         if (n.isRest || !n.isEvaluated || n.evaluationStatus == null) {
           return false;
         }
       }
-      return (left.startBeat + left.durationBeats - right.startBeat).abs() <
-          .00001;
+      return _adjacent(left, right);
     }
 
     bool dotted(int i) {
@@ -289,6 +370,7 @@ class PracticeDiagnosticEngine {
       if (before.midi != now.midi ||
           before.durationBeats != now.durationBeats ||
           before.startBeat != now.startBeat ||
+          before.tiedFromPrevious != now.tiedFromPrevious ||
           before.isRest != now.isRest) {
         return null;
       }
@@ -335,13 +417,17 @@ class PracticeDiagnosticEngine {
     final clearErrors = <int, int>{};
     final weakPositions = <CelloFinger, Map<CelloPosition, int>>{};
     final results = <NoteResult>[];
+    final feedback = _SoundFeedback();
     var timed = 0, late = 0, short = 0;
     int? focus;
 
     for (var i = start; i <= end; i++) {
       final note = notes[i];
+      if (!waitForPitch) feedback.add(notes, start, i);
       final status = note.isRest ? null : note.evaluationStatus;
-      final timing = waitForPitch || status == null ? null : note.timing;
+      final timing = waitForPitch || note.tiedFromPrevious || status == null
+          ? null
+          : note.timing;
       final result = (
         status: status,
         timed: timing != null,
@@ -413,6 +499,11 @@ class PracticeDiagnosticEngine {
     final accuracy = heard == 0 ? 0 : (100 * good / heard).round();
     final coverage = total == 0 ? 0 : (100 * heard / total).round();
     final grade = switch (heard) {
+      0
+          when feedback.stabilityScore != null ||
+              feedback.rhythmScore != null ||
+              feedback.gapSamples > 0 =>
+        '音高变化较大，未计算音准率',
       0 => '未识别到有效琴声',
       _ when heard < total => '只统计已识别的音符',
       _ when accuracy >= 90 => '音准稳定',
@@ -498,6 +589,32 @@ class PracticeDiagnosticEngine {
         }
       }
     }
+    String? gapDetail;
+    if (feedback.longestAt case final i?) {
+      final from = notes[i - 1], to = notes[i];
+      final bar = score.measures.firstWhere(
+        (m) => m.number == to.measureNumber,
+      );
+      final beat = bar.beatNumberAt(to.startBeat);
+      gapDetail =
+          '第 ${to.measureNumber} 小节第 $beat 拍 · ${from.displayName} → ${to.displayName}，约 ${feedback.longestMs} 毫秒未识别到音高。';
+      if (focusText == null) {
+        a = i - 1;
+        b = i;
+        focusText = gapDetail;
+        focusTip = '先听这两音之间的停顿。若想更连贯，试着拉到接近下一音再收。';
+      }
+    } else if (focusText == null && feedback.unsteadyAt != null) {
+      final i = feedback.unsteadyAt!;
+      final note = notes[i];
+      final bar = score.measures.firstWhere(
+        (m) => m.number == note.measureNumber,
+      );
+      a = b = i;
+      focusText =
+          '第 ${note.measureNumber} 小节第 ${bar.beatNumberAt(note.startBeat)} 拍 · ${note.displayName} 长音中段音高有起伏';
+      focusTip = '先不加揉弦，听参考音后慢拉，留意中段音高能否保持平稳。';
+    }
     final diagnostics = <SkillDiagnosticItem>[];
     for (final finger in [CelloFinger.fourth, CelloFinger.first]) {
       final stat = fingers[finger]!;
@@ -565,6 +682,13 @@ class PracticeDiagnosticEngine {
       timedCount: timed,
       shortCount: short,
       lateCount: late,
+      rhythmScore: feedback.rhythmScore,
+      rhythmSamples: feedback.rhythmSamples,
+      stabilityScore: feedback.stabilityScore,
+      stabilitySamples: feedback.stabilitySamples,
+      gapCount: feedback.gapSamples == 0 ? null : feedback.gaps,
+      gapSamples: feedback.gapSamples,
+      gapDetail: gapDetail,
       totalNotes: total,
       inTuneCount: good,
       sharpCount: high,

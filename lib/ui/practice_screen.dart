@@ -395,7 +395,9 @@ class _PracticeScreenState extends State<PracticeScreen>
       return;
     }
     _finalizeNote();
-    setState(() => _move(index + 1, keepHeld: true));
+    setState(
+      () => _move(index + 1, keepHeld: !notes[index + 1].tiedFromPrevious),
+    );
     _handleRest(revision);
   }
 
@@ -528,6 +530,9 @@ class _PracticeScreenState extends State<PracticeScreen>
           inTuneNotes: report.inTuneCount,
           recognizedNotes: report.recognizedCount,
           accuracy: report.overallScore,
+          rhythmScore: report.rhythmScore,
+          stabilityScore: report.stabilityScore,
+          gapCount: report.gapCount,
           waitForPitch: wait,
           stageLevel: score.stageLevel,
           primaryWeakness: report.focusText,
@@ -844,6 +849,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       BowMark.up => '建议上弓',
       BowMark.carry => '连弓 · 不换向',
       BowMark.rest => '停弓',
+      null when target.tiedFromPrevious && index > options.start => '延音 · 保持琴声',
       null => score.keySignature,
     };
     final location = f == null

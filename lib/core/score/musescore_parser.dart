@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
+import 'import_part.dart';
 import 'score_model.dart';
 
 /// Practice and assessment currently operate on one melodic line.
@@ -16,8 +17,24 @@ class MuseScoreParser {
     void Function(String)? onError,
   }) async {
     try {
+      final parts = parseParts(bytes, fileName);
+      if (parts.length != 1) throw const FormatException(_single);
+      if (parts.single.score == null) {
+        throw FormatException(parts.single.error!);
+      }
+      return parts.single.score;
+    } on FormatException catch (e) {
+      onError?.call(e.message);
+      return null;
+    }
+  }
+
+  static List<ImportPart> parseParts(Uint8List bytes, String fileName) {
+    try {
       final name = fileName.toLowerCase();
-      if (name.endsWith('.mscz') || name.endsWith('.mxl')) {
+      if (name.endsWith('.mscz') ||
+          name.endsWith('.mxl') ||
+          (bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b)) {
         final zip = ZipDecoder().decodeBytes(bytes);
         final files = zip.files.where(
           (e) => e.isFile && !e.name.toLowerCase().startsWith('meta-inf/'),
@@ -26,11 +43,25 @@ class MuseScoreParser {
         ArchiveFile? target;
         if (container != null && container.size < 65536) {
           final xml = XmlDocument.parse(utf8.decode(container.content));
-          final path = xml
+          // MuseScore 4 may list score_style.mss before the actual score.
+          // Respect the manifest's score path even with included part files.
+          final paths = xml
               .findAllElements('rootfile')
-              .firstOrNull
-              ?.getAttribute('full-path');
-          if (path != null) target = zip.findFile(path);
+              .map((e) => e.getAttribute('full-path'))
+              .nonNulls;
+          for (final path in paths) {
+            final ext = path.toLowerCase().split('.').last;
+            if (name.endsWith('.mscz')
+                ? ext != 'mscx'
+                : !const ['musicxml', 'xml'].contains(ext)) {
+              continue;
+            }
+            final found = zip.findFile(path);
+            if (found != null && found.isFile) {
+              target = found;
+              break;
+            }
+          }
         }
         target ??=
             files
@@ -50,14 +81,76 @@ class MuseScoreParser {
       if (bytes.length > _maxXmlBytes) {
         throw const FormatException('乐谱文件过大，请按乐章拆分后再导入。');
       }
-      return parseMusicXmlString(
-        utf8.decode(bytes),
-        fileName,
-        onError: onError,
-      );
+
+      final root = XmlDocument.parse(utf8.decode(bytes)).rootElement;
+      if (root.name.local == 'score-timewise') {
+        throw const FormatException('请导出按分谱排列的 MusicXML（score-partwise）。');
+      }
+      final native = const ['museScore', 'Score'].contains(root.name.local);
+      if (!native && root.name.local != 'score-partwise') {
+        throw const FormatException(_badFile);
+      }
+      final score = native && root.name.local != 'Score'
+          ? root.getElement('Score')
+          : root;
+      if (score == null) throw const FormatException(_badFile);
+      final staves = score.findElements(native ? 'Staff' : 'part').toList();
+      if (staves.isEmpty && native) staves.add(score);
+      if (staves.isEmpty || staves.length > 128) {
+        throw const FormatException(_badFile);
+      }
+      final names = <String, String>{};
+      if (native) {
+        for (final part in score.findElements('Part')) {
+          final title =
+              part.getElement('trackName')?.innerText ??
+              part.findAllElements('longName').firstOrNull?.innerText;
+          for (final desc in part.findElements('Staff')) {
+            final id = desc.getAttribute('id');
+            if (id != null && title != null) names[id] = title.trim();
+          }
+        }
+      } else {
+        for (final desc in score.findAllElements('score-part')) {
+          final id = desc.getAttribute('id');
+          if (id != null) {
+            names[id] = desc.getElement('part-name')?.innerText.trim() ?? '';
+          }
+        }
+      }
+      final options = <ImportPart>[];
+      for (final (i, staff) in staves.indexed) {
+        final name = names[staff.getAttribute('id')];
+        final label =
+            '分谱 ${i + 1}${name == null || name.isEmpty ? "" : " · $name"}';
+        try {
+          final parsed = _parse(
+            root,
+            fileName,
+            native,
+            selected: staff,
+            label: label,
+            multiple: staves.length > 1,
+          );
+          options.add(
+            ImportPart(
+              staves.length == 1 ? '' : 'staff-$i',
+              label,
+              parsed,
+              notice: parsed.teachingFocus.contains('变速')
+                  ? parsed.teachingFocus
+                  : null,
+            ),
+          );
+        } on FormatException catch (e) {
+          options.add(ImportPart.unsupported(label, e.message));
+        }
+      }
+      return options;
+    } on FormatException {
+      rethrow;
     } catch (_) {
-      onError?.call(_badFile);
-      return null;
+      throw const FormatException(_badFile);
     }
   }
 
@@ -84,14 +177,23 @@ class MuseScoreParser {
     return null;
   }
 
-  static MusicalScore _parse(XmlElement root, String fallback, bool native) {
+  static MusicalScore _parse(
+    XmlElement root,
+    String fallback,
+    bool native, {
+    XmlElement? selected,
+    String? label,
+    bool multiple = false,
+  }) {
     final score = native && root.name.local != 'Score'
         ? root.getElement('Score')
         : root;
     if (score == null) throw const FormatException(_badFile);
     final parts = score.findElements(native ? 'Staff' : 'part').toList();
-    if (parts.length > 1) throw const FormatException(_single);
-    final part = parts.singleOrNull ?? (native ? score : null);
+    if (selected == null && parts.length > 1) {
+      throw const FormatException(_single);
+    }
+    final part = selected ?? parts.singleOrNull ?? (native ? score : null);
     if (part == null) throw const FormatException(_badFile);
     final bars = part.findElements(native ? 'Measure' : 'measure').toList();
     if (bars.isEmpty) throw const FormatException('没有找到可练习的小节。');
@@ -99,8 +201,10 @@ class MuseScoreParser {
           'backup',
           'forward',
           'chord',
-          'location',
         ].any((tag) => part.findAllElements(tag).isNotEmpty) ||
+        part
+            .findAllElements('location')
+            .any((e) => e.parentElement?.name.local == 'voice') ||
         part
                 .findAllElements('voice')
                 .where((v) => !native)
@@ -142,14 +246,46 @@ class MuseScoreParser {
             .firstOrNull
             ?.innerText
             .trim();
-    final tempos = native
-        ? part
-              .findAllElements('Tempo')
-              .map((e) => e.getElement('tempo')?.innerText)
-        : part.findAllElements('sound').map((e) => e.getAttribute('tempo'));
-    final bpmList = tempos.nonNulls
-        .map((s) => (double.tryParse(s) ?? 0) * (native ? 60 : 1))
-        .toList();
+    // Full scores often put tempo markings only on the top staff.
+    List<double> tempos(XmlElement staff) {
+      if (native) {
+        return staff
+            .findAllElements('Tempo')
+            .map((e) => e.getElement('tempo')?.innerText)
+            .nonNulls
+            .map((t) => (double.tryParse(t) ?? 0) * 60)
+            .toList();
+      }
+      final playback = staff
+          .findAllElements('sound')
+          .map((e) => e.getAttribute('tempo'))
+          .nonNulls
+          .map((t) => double.tryParse(t) ?? 0)
+          .toList();
+      if (playback.isNotEmpty) return playback;
+      final printed = <double>[];
+      for (final mark in staff.findAllElements('metronome')) {
+        final unit = const {
+          'whole': 4.0,
+          'half': 2.0,
+          'quarter': 1.0,
+          'eighth': .5,
+          '16th': .25,
+        }[mark.getElement('beat-unit')?.innerText.trim()];
+        final rate = double.tryParse(
+          mark.getElement('per-minute')?.innerText.trim() ?? '',
+        );
+        if (unit == null || rate == null) continue;
+        final dots = mark.findElements('beat-unit-dot').length.clamp(0, 3);
+        printed.add(rate * unit * (2 - 1 / (1 << dots)));
+      }
+      return printed;
+    }
+
+    var bpmList = tempos(part);
+    if (bpmList.isEmpty && parts.isNotEmpty && !identical(part, parts.first)) {
+      bpmList = tempos(parts.first);
+    }
     if (bpmList.any((t) => !t.isFinite || t <= 0)) {
       throw const FormatException('乐谱速度无效，请设置有效的 BPM。');
     }
@@ -159,6 +295,13 @@ class MuseScoreParser {
     double beat = 0;
     ScoreClef clef = ScoreClef.bass;
     String? key;
+    ScoreNote? previous;
+    bool startsTie = false;
+    final reference =
+        parts.firstOrNull
+            ?.findElements(native ? 'Measure' : 'measure')
+            .toList() ??
+        [];
     for (final bar in bars) {
       final number = measures.length + 1;
       final voices = bar
@@ -169,10 +312,17 @@ class MuseScoreParser {
           );
       if (voices.length > 1) throw const FormatException(_single);
       final seq = voices.firstOrNull ?? bar;
+      final firstBar = number <= reference.length
+          ? reference[number - 1]
+          : null;
       String? field(String tag) =>
           seq.findAllElements(tag).firstOrNull?.innerText.trim();
       int read(String tag, int prev) {
-        final value = field(tag);
+        final value =
+            field(tag) ??
+            (const ['sigN', 'sigD', 'beats', 'beat-type'].contains(tag)
+                ? firstBar?.findAllElements(tag).firstOrNull?.innerText.trim()
+                : null);
         if (value == null) return prev;
         return int.tryParse(value) ??
             (throw FormatException('第 $number 小节的 $tag 数值无法识别。'));
@@ -191,45 +341,7 @@ class MuseScoreParser {
       final fifths = field(native ? 'accidental' : 'fifths');
       if (fifths != null && key == null) {
         final index = (int.tryParse(fifths) ?? 0) + 7;
-        const keys = [
-          'Cb',
-          'Gb',
-          'Db',
-          'Ab',
-          'Eb',
-          'Bb',
-          'F',
-          'C',
-          'G',
-          'D',
-          'A',
-          'E',
-          'B',
-          'F#',
-          'C#',
-        ];
-        const minor = [
-          'Ab',
-          'Eb',
-          'Bb',
-          'F',
-          'C',
-          'G',
-          'D',
-          'A',
-          'E',
-          'B',
-          'F#',
-          'C#',
-          'G#',
-          'D#',
-          'A#',
-        ];
-        if (index >= 0 && index < keys.length) {
-          key = field('mode') == 'minor'
-              ? '${minor[index]} minor'
-              : '${keys[index]} Major';
-        }
+        key = signatureName(index - 7, field('mode') == 'minor');
       }
       final sign = field(native ? 'concertClefType' : 'sign');
       if (sign != null) {
@@ -253,7 +365,7 @@ class MuseScoreParser {
             : (double.tryParse(n.getElement('duration')?.innerText ?? '') ??
                       0) /
                   divisions;
-        if (!d.isFinite || d <= 0 || d > expected + 1e-6) {
+        if (!d.isFinite || d < 1 / 4096 || d > expected + 1e-6) {
           throw FormatException('第 $number 小节有无效的音符时值。');
         }
         int midi = 0, octave = 0;
@@ -345,8 +457,32 @@ class MuseScoreParser {
             throw FormatException('第 $number 小节的音高超出当前跟练范围 C2–C6，请核对分谱。');
           }
         }
+        final spanners = n
+            .findAllElements('Spanner')
+            .where((e) => e.getAttribute('type') == 'Tie');
+        bool tie(String type) =>
+            n
+                .findAllElements('tie')
+                .any((e) => e.getAttribute('type') == type) ||
+            n
+                .findAllElements('tied')
+                .any((e) => e.getAttribute('type') == type);
+        final tied =
+            !rest &&
+            previous?.midi == midi &&
+            (startsTie ||
+                (native
+                    ? spanners.any((e) => e.getElement('prev') != null)
+                    : tie('stop')));
+        startsTie =
+            !rest &&
+            (native
+                ? (spanners.any((e) => e.getElement('next') != null) ||
+                      n.findAllElements('Tie').isNotEmpty)
+                : tie('start'));
         notes.add(
           ScoreNote(
+            tiedFromPrevious: tied,
             id: id++,
             midi: midi,
             noteName: name,
@@ -358,7 +494,9 @@ class MuseScoreParser {
             clef: clef,
           ),
         );
+        previous = notes.last;
         beat += d;
+        if (id > 16000) throw const FormatException('乐谱过长，请按乐章拆分导入。');
       }
       if (notes.isEmpty || beat - start > expected + 1e-6) {
         throw FormatException('第 $number 小节为空或时值超过拍号，请核对分谱。');
@@ -377,9 +515,13 @@ class MuseScoreParser {
     final result = MusicalScore(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: title.isEmpty ? fallbackTitle : title,
-      composer: composer ?? '导入分谱',
+      composer: [
+        if (composer != null && composer.isNotEmpty) composer,
+        if (multiple || composer == null || composer.isEmpty) label ?? '导入分谱',
+      ].join(' · '),
+      tags: [native ? 'MuseScore' : 'MusicXML', ?label],
       keySignature: key ?? '未标调号',
-      tempoBpm: bpm,
+      tempoBpm: bpm.clamp(10.0, 300.0),
       measures: measures,
       teachingFocus: bpmList.toSet().length > 1
           ? '按开头速度练习，暂不自动变速'

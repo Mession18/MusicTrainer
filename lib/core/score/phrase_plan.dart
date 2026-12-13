@@ -45,9 +45,10 @@ class PhrasePlan {
         boundary += measures[visited++].notes.length;
       }
       int end = boundary - 1;
-      if (bar < measures.length && pickup > 0) {
+      final leadIn = _innerPickups[(score.id, bar)] ?? pickup;
+      if (bar < measures.length && leadIn > 0) {
         // Take the next anacrusis back across the printed bar line.
-        final cut = last.startBeat + last.actualDurationBeats - pickup;
+        final cut = last.startBeat + last.actualDurationBeats - leadIn;
         final index = last.notes.indexWhere(
           (n) => (n.startBeat - cut).abs() < 1e-7,
         );
@@ -80,7 +81,9 @@ class PhrasePlan {
           continue;
         }
         if (starts.contains(i) && i > 0 && notes[i - 1].isRest) {
-          direction = pickup > 0 ? BowMark.up : BowMark.down;
+          direction = pickup > 0 || n.startBeat > m.startBeat
+              ? BowMark.up
+              : BowMark.down;
         }
         final carry =
             i > 0 &&
@@ -134,6 +137,10 @@ class PhrasePlan {
 }
 
 enum _Stroke { separate, pairs, longPairs, compound }
+
+// A piece can start on the beat but have a later pickup. Count back in
+// quarter notes from the end of the indicated bar, just for this phrase.
+const _innerPickups = {('cp_skip', 4): .5};
 
 // Each number is the last printed measure touched by the phrase. A weak
 // pickup may therefore share its printed measure with the preceding phrase.
@@ -343,4 +350,71 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
     [(4, '每拍两次分弓，换弓不加重'), (8, '上行再回落，最后的 G 拉两拍')],
   ),
   'cp_bounce': (_Stroke.pairs, [(5, '两颗弱起一弓，第一拍换弓'), (9, '带上前一小节的 D、E 再起句')]),
+  'cp_lullaby': (
+    _Stroke.pairs,
+    [
+      (2, 'G 弦二把，四、二、一、二指一弓拉完'),
+      (4, '重复 E 分弓，四个短音连到同一弓里'),
+      (6, '两个 D 分弓，F 和 E 连弓回到空弦 D'),
+      (8, '短音 D、E、F、D 一弓，长 C 数两拍'),
+    ],
+  ),
+  'study_lift': (
+    _Stroke.longPairs,
+    [
+      (3, 'D、E 上弓连起，四指 G 落下弓'),
+      (5, 'G 弦三指 B 连四指 C，再落到空弦 D'),
+      (8, '借空弦 A 移到二把，下一次 A 用四指'),
+    ],
+  ),
+  'study_trip': (
+    _Stroke.pairs,
+    [(4, '第 3 小节三把连 A、G，换弓回一把'), (8, '高音 C 连 B，再听第 6 小节三把的 A')],
+  ),
+  'cp_shift': (
+    _Stroke.separate,
+    [
+      (2, 'D 弦一指从 E 移到升 F，再上半音到 G'),
+      (4, '一拍一弓，回一把 E 后松指听空弦 D'),
+      (6, '换到 A 弦，一指从 B 经升 C 到 D 再回'),
+      (8, '四短弓后，一指 B 和空弦 A 各留两拍'),
+    ],
+  ),
+  'cp_skip': (
+    _Stroke.separate,
+    [(4, '空弦 G、D 分弓，末尾停半拍'), (8, '上弓带出短 D，下弓落在四指 G')],
+  ),
+  'study_little': (
+    _Stroke.pairs,
+    [(4, '第 3 小节四指 C 连空弦 D，长 D 数三拍'), (8, '第 7 小节一指 G 回一指 E，末音换四指 G')],
+  ),
+  'study_round': (
+    _Stroke.pairs,
+    [(4, '半把一指降 A，换弦后三指 F 接一指降 E'), (8, '半把连降 E、F，回一把四指 G 再伸到降 A')],
+  ),
+  'study_115': (
+    _Stroke.pairs,
+    [
+      (4, '二把三指降 E，二指从 D 回一把 C'),
+      (8, '听降 A 与降 B 的全音，空弦 D 留三拍'),
+      (12, '再用二指从 D 回到 C，两个 G 分弓'),
+      (16, '先找半把一指降 B，收在低八度的降 E'),
+      (20, '第 19 小节伸四指够降 E，短音两颗一弓'),
+      (24, '六个上行短音分三弓，落到一指降 E'),
+      (28, '低音 C 不变，比较 G 和降 A 的距离'),
+      (32, '末句从空弦 G 起，第 31 小节三音一弓'),
+    ],
+  ),
+  'study_smile': (
+    _Stroke.separate,
+    [(4, '长短分弓，第四格才拉一指 A'), (8, 'D 弦四、三、一指依次松开，空弦 D 轻带')],
+  ),
+  'study_old': (
+    _Stroke.longPairs,
+    [(4, '长 E 用足两拍，换到 G 弦连一指 A、四指 C'), (8, '三把 A 连 G，一指回到 E，半把升 G 引向 A')],
+  ),
+  'study_duet': (
+    _Stroke.pairs,
+    [(4, '空弦 G 问，四指 G 高八度回应，短音两颗一弓'), (8, '借空弦 A 移到二把，二、一、二指收尾')],
+  ),
 };

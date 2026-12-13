@@ -18,6 +18,9 @@ class ScoreNote {
   final double startBeat; // Offset from start of score in beats
   final int measureNumber;
   final bool isRest;
+
+  /// Continues the preceding note at the same pitch, without a new attack.
+  final bool tiedFromPrevious;
   final ScoreClef clef;
   final String? accidental; // '#', 'b', null
   final CelloFingering? recommendedFingering;
@@ -28,6 +31,16 @@ class ScoreNote {
   // A complete, sufficiently sampled window in timed practice only.
   // Gaps may be weak signals, not actual silence.
   ({double soundFraction, bool late, bool short})? timing;
+  // Relative to the note's time window. The centre is an absolute pitch
+  // in cents above MIDI 0 so two different target notes can be compared.
+  ({
+    int segment,
+    int leadingMs,
+    int trailingMs,
+    double centerCents,
+    int? stability,
+  })?
+  soundWindow;
   bool isEvaluated = false;
 
   ScoreNote({
@@ -39,6 +52,7 @@ class ScoreNote {
     required this.startBeat,
     required this.measureNumber,
     this.isRest = false,
+    this.tiedFromPrevious = false,
     this.clef = ScoreClef.bass,
     String? accidental,
     CelloFingering? fingering,
@@ -59,6 +73,7 @@ class ScoreNote {
     evaluationStatus = null;
     detectedCents = null;
     timing = null;
+    soundWindow = null;
     isEvaluated = false;
   }
 }
@@ -154,6 +169,15 @@ class MusicalScore {
     this.teachingFocus = '饱满运弓，音准与节奏自检',
     required this.measures,
   }) : allNotes = measures.expand((m) => m.notes).toList();
+
+  /// Start at the first bar with music, retaining its initial rests.
+  /// Player settings can still restore the full introduction.
+  int? get importStart {
+    if (!id.startsWith('import_')) return null;
+    final first = allNotes.where((n) => !n.isRest).firstOrNull;
+    if (first == null || first.measureNumber == 1) return null;
+    return allNotes.indexWhere((n) => n.measureNumber == first.measureNumber);
+  }
 
   int get totalNotesCount => allNotes.where((n) => !n.isRest).length;
 
