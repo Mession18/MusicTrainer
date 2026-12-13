@@ -1,3 +1,5 @@
+import '../cello/cello_constants.dart';
+import '../cello/fingerboard_mapper.dart';
 import 'score_model.dart';
 
 class SampleScores {
@@ -43,6 +45,9 @@ class SampleScores {
 
   /// Internal helper to construct a clean, consistent MusicalScore
   static MusicalScore _createScore({
+    int numerator = 4,
+    int denominator = 4,
+    Map<int, CelloPosition> positions = const {},
     required String id,
     required String title,
     required String composer,
@@ -69,6 +74,7 @@ class SampleScores {
         mNotes.add(ScoreNote(
           id: idCounter++,
           midi: midi,
+          fingering: positions.containsKey(midi) ? FingerboardMapper.getRecommendedFingering(midi, preferredPosition: positions[midi]) : null,
           noteName: name,
           octave: oct,
           durationBeats: dur,
@@ -77,7 +83,15 @@ class SampleScores {
         ));
         currentBeat += dur;
       }
-      measures.add(ScoreMeasure(number: mNum, notes: mNotes));
+      final expected = numerator * 4.0 / denominator;
+      final length = currentBeat - mNotes.first.startBeat;
+      final pickup = m == 0 && length < expected;
+      assert(pickup || length == expected, 'Unexpected bar length in $id, bar $mNum');
+      measures.add(ScoreMeasure(
+        number: mNum, notes: mNotes,
+        timeSignatureNumerator: numerator, timeSignatureDenominator: denominator,
+        isPickup: pickup,
+      ));
     }
 
     return MusicalScore(
@@ -203,6 +217,7 @@ class SampleScores {
 
   /// Step 5: French Folk Song (Suzuki Cello School Vol. 1)
   static MusicalScore get frenchFolkSong => _createScore(
+        numerator: 3,
         id: 'french_folk_song',
         title: '法国古老民谣 (换弦与歌唱)',
         composer: '法国传统民谣 / 铃木第1册',
@@ -252,6 +267,7 @@ class SampleScores {
 
   /// Step 7: Sebastian Lee Melodic Etude Op. 31
   static MusicalScore get sebastianLeeEtude => _createScore(
+        numerator: 2,
         id: 'sebastian_lee_etude',
         title: '塞巴斯蒂安·李旋律练习曲 (歌唱性分弓)',
         composer: 'Sebastian Lee Op. 31',
@@ -274,6 +290,7 @@ class SampleScores {
 
   /// Step 8: Bach Minuet in G (BWV Anh. 114)
   static MusicalScore get bachMinuet1 => _createScore(
+        numerator: 3,
         id: 'bach_minuet_1',
         title: '巴赫：G大调第一小步舞曲 (BWV Anh. 114)',
         composer: 'J.S. Bach',
@@ -301,6 +318,7 @@ class SampleScores {
 
   /// Step 9: Bach Minuet in G minor (BWV Anh. 115) - Half Position
   static MusicalScore get bachMinuet2 => _createScore(
+        numerator: 3,
         id: 'bach_minuet_2',
         title: '巴赫：G小调第二小步舞曲 (BWV Anh. 115 半把位)',
         composer: 'J.S. Bach',
@@ -324,7 +342,9 @@ class SampleScores {
 
   /// Step 10: Greensleeves (English Traditional) - 2nd & 3rd Position
   static MusicalScore get greensleeves => _createScore(
+        numerator: 3,
         id: 'greensleeves_theme',
+        positions: {47: CelloPosition.second, 48: CelloPosition.second, 50: CelloPosition.third},
         title: '英国传统名曲：绿袖子 (第2/3把位)',
         composer: '英国传统民谣',
         keySignature: 'A minor',
@@ -348,7 +368,9 @@ class SampleScores {
 
   /// Step 11: Tchaikovsky Old French Song (Op. 39 No. 16)
   static MusicalScore get tchaikovskyOldFrenchSong => _createScore(
+        numerator: 3,
         id: 'tchaikovsky_old_french_song',
+        positions: {55: CelloPosition.third, 57: CelloPosition.third},
         title: '柴可夫斯基：古老法国歌曲 (Op. 39 No. 16)',
         composer: 'P.I. Tchaikovsky',
         keySignature: 'G minor',
@@ -372,6 +394,7 @@ class SampleScores {
   /// Step 12: Feuillard Position Studies (Daily Cello Exercises)
   static MusicalScore get feuillardPositionStudy => _createScore(
         id: 'feuillard_position_study',
+        positions: {62: CelloPosition.third, 64: CelloPosition.third},
         title: '费埃尔：各把位手指平衡练习曲',
         composer: 'L. Feuillard Daily Exercises',
         keySignature: 'D Major',
@@ -395,6 +418,7 @@ class SampleScores {
 
   /// Step 13: The Swan (Saint-Saëns) - 4th Position Landmark
   static MusicalScore get theSwanTheme => _createScore(
+        numerator: 3,
         id: 'the_swan_theme',
         title: '圣桑：天鹅 (大提琴传世名作，第4把位)',
         composer: 'C. Saint-Saëns / 动物狂欢节',
@@ -418,14 +442,16 @@ class SampleScores {
 
   /// Step 14: Brahms Lullaby (Wiegenlied) - Same-Finger Shift
   static MusicalScore get brahmsLullaby => _createScore(
+        numerator: 3,
         id: 'brahms_lullaby',
-        title: '勃拉姆斯：摇篮曲 (同指滑移换把)',
+        positions: {57: CelloPosition.fourth, 59: CelloPosition.fourth, 60: CelloPosition.fourth},
+        title: '勃拉姆斯：摇篮曲 (第 1 至第 4 把位换把)',
         composer: 'J. Brahms Wiegenlied',
         keySignature: 'G Major',
         tempoBpm: 76.0,
         stageLevel: '中级跨越',
         difficultyStars: 3,
-        tags: ['同指滑移', '1→4把位', '温柔连奏'],
+        tags: ['换把练习', '1→4把位', '温柔连奏'],
         teachingFocus: '由第1把位向第4把位滑移时，右弓稍微放轻压力，手指轻贴弦面滑至目标音',
         measuresData: [
           [[55, 'G', 3, 0.5], [55, 'G', 3, 0.5], [59, 'B', 3, 2.0]],
@@ -455,7 +481,7 @@ class SampleScores {
           [[48, 'C', 3, 2.0], [57, 'A', 3, 2.0]],
           [[55, 'G', 3, 1.5], [53, 'F', 3, 0.5], [52, 'E', 3, 1.0], [50, 'D', 3, 1.0]],
           [[48, 'C', 3, 4.0]],
-          [[48, 'C', 3, 1.0], [53, 'F', 3, 1.5], [55, 'G', 3, 0.5], [57, 'A', 3, 1.0], [58, 'Bb', 3, 1.0]],
+          [[48, 'C', 3, 1.0], [53, 'F', 3, 1.5], [55, 'G', 3, 0.5], [57, 'A', 3, 0.5], [58, 'Bb', 3, 0.5]],
           [[60, 'C', 4, 2.0], [65, 'F', 4, 2.0]],
           [[64, 'E', 4, 1.5], [62, 'D', 4, 0.5], [60, 'C', 4, 1.0], [58, 'Bb', 3, 1.0]],
           [[57, 'A', 3, 2.0], [53, 'F', 3, 2.0]],
@@ -487,6 +513,7 @@ class SampleScores {
 
   /// Step 17: Julius Klengel Scale Studies (3 Octaves)
   static MusicalScore get klengelScaleStudy => _createScore(
+        numerator: 2,
         id: 'klengel_scale_study',
         title: '克伦格尔：C大调三八度大师音阶体系',
         composer: 'J. Klengel Cello Studies',
@@ -514,15 +541,16 @@ class SampleScores {
 
   /// Step 18: Bach Double Stop Chorale
   static MusicalScore get bachDoubleStopChorale => _createScore(
+        numerator: 3,
         id: 'bach_double_stop_chorale',
-        title: '巴赫：圣咏和声双音练习曲 (双弦共鸣)',
+        title: '圣咏旋律 · 双音预备 (单声部)',
         composer: 'J.S. Bach Chorale in D',
         keySignature: 'D Major',
         tempoBpm: 66.0,
         stageLevel: '换把穿梭',
         difficultyStars: 4,
-        tags: ['双音平衡', '双弦平面', '复调和声'],
-        teachingFocus: '右弓毛均匀骑跨在相邻两根弦中央，平衡两弦音量与发音点',
+        tags: ['双音预备', '换弦', '单声部'],
+        teachingFocus: '先分开拉清 D、A 弦的音，听换弦前后的音量。此处只评单音，双音请另行练习',
         measuresData: [
           [[50, 'D', 3, 1.0], [54, 'F#', 3, 1.0], [57, 'A', 3, 1.0]],
           [[59, 'B', 3, 2.0], [57, 'A', 3, 1.0]],
@@ -537,6 +565,7 @@ class SampleScores {
 
   /// Step 19: Bach Cello Suite No. 1 Gigue (BWV 1007)
   static MusicalScore get bachSuite1Gigue => _createScore(
+        numerator: 6, denominator: 8,
         id: 'bach_suite1_gigue',
         title: '巴赫：第一组曲·吉格舞曲 (BWV 1007 欢快弹跳弓)',
         composer: 'J.S. Bach Suite No. 1',
@@ -560,6 +589,7 @@ class SampleScores {
 
   /// Step 20: Fauré Sicilienne (Op. 78)
   static MusicalScore get faureSicilienne => _createScore(
+        numerator: 6, denominator: 8,
         id: 'faure_sicilienne',
         title: '福雷：西西里舞曲 (Op. 78 法式典雅)',
         composer: 'G. Fauré Sicilienne',
@@ -630,6 +660,7 @@ class SampleScores {
 
   /// Step 22: Bach Suite No. 1 Sarabande (BWV 1007)
   static MusicalScore get bachSuite1Sarabande => _createScore(
+        numerator: 3,
         id: 'bach_suite1_sarabande',
         title: '巴赫：第一组曲·萨拉班德舞曲 (BWV 1007 庄严复调)',
         composer: 'J.S. Bach Suite No. 1',

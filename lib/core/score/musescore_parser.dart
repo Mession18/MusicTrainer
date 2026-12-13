@@ -1,327 +1,415 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:archive/archive.dart';
-import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
-
 import 'score_model.dart';
 
-/// Parser that ingests MusicXML, compressed MusicXML (.mxl),
-/// and MuseScore (.mscz / .mscx) file formats.
+/// Practice and assessment currently operate on one melodic line.
 class MuseScoreParser {
-  /// Parses bytes from either .mscz, .mxl, .musicxml, or .xml files.
+  static const _single = '检测到多个声部或和弦。请在制谱软件中只导出大提琴的单声部旋律再导入。';
+  static const _badFile = '无法读取此乐谱，请检查文件并重新导出 MusicXML 或 MuseScore 分谱。';
+  static const _maxXmlBytes = 12 * 1024 * 1024;
+
   static Future<MusicalScore?> parseFromBytes(
     Uint8List bytes,
-    String fileName,
-  ) async {
-    final lowerName = fileName.toLowerCase();
-
+    String fileName, {
+    void Function(String)? onError,
+  }) async {
     try {
-      if (lowerName.endsWith('.mscz') || lowerName.endsWith('.mxl')) {
-        return _parseZipArchive(bytes, fileName);
-      } else if (lowerName.endsWith('.musicxml') || lowerName.endsWith('.xml')) {
-        final xmlString = utf8.decode(bytes);
-        return parseMusicXmlString(xmlString, fileName);
-      } else if (lowerName.endsWith('.mscx')) {
-        final xmlString = utf8.decode(bytes);
-        return _parseMscxString(xmlString, fileName);
-      } else {
-        // Attempt XML fallback
-        final xmlString = utf8.decode(bytes);
-        return parseMusicXmlString(xmlString, fileName);
+      final name = fileName.toLowerCase();
+      if (name.endsWith('.mscz') || name.endsWith('.mxl')) {
+        final zip = ZipDecoder().decodeBytes(bytes);
+        final files = zip.files.where(
+          (e) => e.isFile && !e.name.toLowerCase().startsWith('meta-inf/'),
+        );
+        final container = zip.findFile('META-INF/container.xml');
+        ArchiveFile? target;
+        if (container != null && container.size < 65536) {
+          final xml = XmlDocument.parse(utf8.decode(container.content));
+          final path = xml
+              .findAllElements('rootfile')
+              .firstOrNull
+              ?.getAttribute('full-path');
+          if (path != null) target = zip.findFile(path);
+        }
+        target ??=
+            files
+                .where((f) => f.name.toLowerCase().endsWith('.mscx'))
+                .firstOrNull ??
+            files
+                .where((f) => f.name.toLowerCase().endsWith('.musicxml'))
+                .firstOrNull ??
+            files
+                .where((f) => f.name.toLowerCase().endsWith('.xml'))
+                .firstOrNull;
+        if (target == null || target.size > _maxXmlBytes) {
+          throw const FormatException(_badFile);
+        }
+        bytes = target.content;
       }
-    } catch (e) {
-      debugPrint('Error parsing score file $fileName: $e');
+      if (bytes.length > _maxXmlBytes) {
+        throw const FormatException('乐谱文件过大，请按乐章拆分后再导入。');
+      }
+      return parseMusicXmlString(
+        utf8.decode(bytes),
+        fileName,
+        onError: onError,
+      );
+    } catch (_) {
+      onError?.call(_badFile);
       return null;
     }
   }
 
-  /// Parses compressed archive (.mscz or .mxl)
-  static MusicalScore? _parseZipArchive(Uint8List bytes, String fileName) {
-    final archive = ZipDecoder().decodeBytes(bytes);
-
-    // Look for MusicXML or .mscx file inside
-    ArchiveFile? targetXmlFile;
-
-    for (final file in archive.files) {
-      final name = file.name.toLowerCase();
-      if (name.endsWith('.mscx')) {
-        targetXmlFile = file;
-        break;
-      }
-      if (name.endsWith('.musicxml') || (name.endsWith('.xml') && !name.contains('container.xml') && !name.contains('meta'))) {
-        targetXmlFile = file;
-      }
+  static MusicalScore? parseMusicXmlString(
+    String xmlString,
+    String titleFallback, {
+    void Function(String)? onError,
+  }) {
+    try {
+      final root = XmlDocument.parse(xmlString).rootElement;
+      return switch (root.name.local) {
+        'score-partwise' => _parse(root, titleFallback, false),
+        'museScore' || 'Score' => _parse(root, titleFallback, true),
+        'score-timewise' => throw const FormatException(
+          '请导出按分谱排列的 MusicXML（score-partwise）。',
+        ),
+        _ => throw const FormatException(_badFile),
+      };
+    } on FormatException catch (e) {
+      onError?.call(e.message);
+    } catch (_) {
+      onError?.call(_badFile);
     }
-
-    if (targetXmlFile == null) {
-      debugPrint('No score XML found inside zip archive');
-      return null;
-    }
-
-    final content = utf8.decode(targetXmlFile.content as List<int>);
-    if (targetXmlFile.name.toLowerCase().endsWith('.mscx')) {
-      return _parseMscxString(content, fileName);
-    } else {
-      return parseMusicXmlString(content, fileName);
-    }
+    return null;
   }
 
-  /// Parses standard MusicXML text
-  static MusicalScore? parseMusicXmlString(String xmlString, String titleFallback) {
-    try {
-      final document = XmlDocument.parse(xmlString);
-      final scoreElement = document.findAllElements('score-partwise').firstOrNull ??
-          document.findAllElements('score-timewise').firstOrNull;
+  static MusicalScore _parse(XmlElement root, String fallback, bool native) {
+    final score = native && root.name.local != 'Score'
+        ? root.getElement('Score')
+        : root;
+    if (score == null) throw const FormatException(_badFile);
+    final parts = score.findElements(native ? 'Staff' : 'part').toList();
+    if (parts.length > 1) throw const FormatException(_single);
+    final part = parts.singleOrNull ?? (native ? score : null);
+    if (part == null) throw const FormatException(_badFile);
+    final bars = part.findElements(native ? 'Measure' : 'measure').toList();
+    if (bars.isEmpty) throw const FormatException('没有找到可练习的小节。');
+    if ([
+          'backup',
+          'forward',
+          'chord',
+          'location',
+        ].any((tag) => part.findAllElements(tag).isNotEmpty) ||
+        part
+                .findAllElements('voice')
+                .where((v) => !native)
+                .map((v) => v.innerText.trim())
+                .toSet()
+                .length >
+            1) {
+      throw const FormatException(_single);
+    }
+    if ([
+      'grace',
+      'Tuplet',
+      'time-modification',
+      'transpose',
+    ].any((tag) => part.findAllElements(tag).isNotEmpty)) {
+      throw const FormatException('暂不支持倚音、连音组或移调分谱，请先导出简化的单声部旋律。');
+    }
 
-      if (scoreElement == null) return null;
-
-      // Extract title & composer
-      String title = titleFallback;
-      String composer = 'Unknown';
-
-      final workTitle = document.findAllElements('work-title').firstOrNull?.innerText;
-      final movementTitle = document.findAllElements('movement-title').firstOrNull?.innerText;
-      if (workTitle != null && workTitle.trim().isNotEmpty) {
-        title = workTitle.trim();
-      } else if (movementTitle != null && movementTitle.trim().isNotEmpty) {
-        title = movementTitle.trim();
-      }
-
-      final creators = document.findAllElements('creator');
-      final composerElem = creators.where((e) => e.getAttribute('type') == 'composer').firstOrNull ?? creators.firstOrNull;
-      if (composerElem != null && composerElem.innerText.trim().isNotEmpty) {
-        composer = composerElem.innerText.trim();
-      }
-
-      final measures = <ScoreMeasure>[];
-      int noteIdCounter = 0;
-      double currentBeat = 0.0;
-      int currentDivisions = 1;
-      int timeNumerator = 4;
-      int timeDenominator = 4;
-      ScoreClef currentClef = ScoreClef.bass;
-
-      final part = document.findAllElements('part').firstOrNull;
-      if (part == null) return null;
-
-      final measureElements = part.findElements('measure');
-
-      for (final mElem in measureElements) {
-        final mNumber = int.tryParse(mElem.getAttribute('number') ?? '') ?? (measures.length + 1);
-        final notesInMeasure = <ScoreNote>[];
-
-        // Divisions check
-        final divisionsElem = mElem.findAllElements('divisions').firstOrNull;
-        if (divisionsElem != null) {
-          currentDivisions = int.tryParse(divisionsElem.innerText) ?? currentDivisions;
-        }
-
-        // Time signature check
-        final timeElem = mElem.findAllElements('time').firstOrNull;
-        if (timeElem != null) {
-          final beatsElem = timeElem.findElements('beats').firstOrNull;
-          final beatTypeElem = timeElem.findElements('beat-type').firstOrNull;
-          if (beatsElem != null && beatTypeElem != null) {
-            timeNumerator = int.tryParse(beatsElem.innerText) ?? timeNumerator;
-            timeDenominator = int.tryParse(beatTypeElem.innerText) ?? timeDenominator;
-          }
-        }
-
-        // Clef check
-        final clefElem = mElem.findAllElements('clef').firstOrNull;
-        if (clefElem != null) {
-          final sign = clefElem.findElements('sign').firstOrNull?.innerText;
-          if (sign == 'F') {
-            currentClef = ScoreClef.bass;
-          } else if (sign == 'C') {
-            currentClef = ScoreClef.tenor;
-          } else if (sign == 'G') {
-            currentClef = ScoreClef.treble;
-          }
-        }
-
-        // Parse notes in this measure
-        final noteElements = mElem.findElements('note');
-        for (final nElem in noteElements) {
-          final isRest = nElem.findElements('rest').isNotEmpty;
-          final durationElem = nElem.findElements('duration').firstOrNull;
-          int rawDuration = 1;
-          if (durationElem != null) {
-            rawDuration = int.tryParse(durationElem.innerText) ?? 1;
-          }
-          final durationBeats = rawDuration / currentDivisions.toDouble();
-
-          int midi = 0;
-          String noteName = 'R';
-          int octave = 0;
-          String? accidental;
-
-          if (!isRest) {
-            final pitchElem = nElem.findElements('pitch').firstOrNull;
-            if (pitchElem != null) {
-              final step = pitchElem.findElements('step').firstOrNull?.innerText ?? 'C';
-              octave = int.tryParse(pitchElem.findElements('octave').firstOrNull?.innerText ?? '') ?? 3;
-              final alter = int.tryParse(pitchElem.findElements('alter').firstOrNull?.innerText ?? '') ?? 0;
-
-              if (alter == 1) accidental = '#';
-              if (alter == -1) accidental = 'b';
-
-              noteName = accidental != null ? '$step$accidental' : step;
-              midi = _calculateMidi(step, octave, alter);
-            }
-          }
-
-          final note = ScoreNote(
-            id: noteIdCounter++,
-            midi: midi,
-            noteName: noteName,
-            octave: octave,
-            durationBeats: durationBeats,
-            startBeat: currentBeat,
-            measureNumber: mNumber,
-            isRest: isRest,
-            accidental: accidental,
+    String? meta(String key) => score
+        .findAllElements('metaTag')
+        .where((e) => e.getAttribute('name') == key)
+        .firstOrNull
+        ?.innerText
+        .trim();
+    final fallbackTitle = fallback.replaceFirst(
+      RegExp(r'\.(?:mscz|mscx|mxl|xml|musicxml)$', caseSensitive: false),
+      '',
+    );
+    final title =
+        meta('workTitle') ??
+        score.findAllElements('work-title').firstOrNull?.innerText.trim() ??
+        score.findAllElements('movement-title').firstOrNull?.innerText.trim() ??
+        fallbackTitle;
+    final composer =
+        meta('composer') ??
+        score
+            .findAllElements('creator')
+            .where((e) => e.getAttribute('type') == 'composer')
+            .firstOrNull
+            ?.innerText
+            .trim();
+    final tempos = native
+        ? part
+              .findAllElements('Tempo')
+              .map((e) => e.getElement('tempo')?.innerText)
+        : part.findAllElements('sound').map((e) => e.getAttribute('tempo'));
+    final bpmList = tempos.nonNulls
+        .map((s) => (double.tryParse(s) ?? 0) * (native ? 60 : 1))
+        .toList();
+    if (bpmList.any((t) => !t.isFinite || t <= 0)) {
+      throw const FormatException('乐谱速度无效，请设置有效的 BPM。');
+    }
+    final bpm = bpmList.firstOrNull ?? 80.0;
+    final measures = <ScoreMeasure>[];
+    int numerator = 4, denominator = 4, divisions = 1, id = 0;
+    double beat = 0;
+    ScoreClef clef = ScoreClef.bass;
+    String? key;
+    for (final bar in bars) {
+      final number = measures.length + 1;
+      final voices = bar
+          .findElements('voice')
+          .where(
+            (v) =>
+                v.getElement('Chord') != null || v.getElement('Rest') != null,
           );
-
-          notesInMeasure.add(note);
-          currentBeat += durationBeats;
-        }
-
-        measures.add(ScoreMeasure(
-          number: mNumber,
-          timeSignatureNumerator: timeNumerator,
-          timeSignatureDenominator: timeDenominator,
-          clef: currentClef,
-          notes: notesInMeasure,
-        ));
+      if (voices.length > 1) throw const FormatException(_single);
+      final seq = voices.firstOrNull ?? bar;
+      String? field(String tag) =>
+          seq.findAllElements(tag).firstOrNull?.innerText.trim();
+      int read(String tag, int prev) {
+        final value = field(tag);
+        if (value == null) return prev;
+        return int.tryParse(value) ??
+            (throw FormatException('第 $number 小节的 $tag 数值无法识别。'));
       }
 
-      return MusicalScore(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        title: title,
-        composer: composer,
-        measures: measures,
-      );
-    } catch (e) {
-      debugPrint('MusicXML parsing error: $e');
-      return null;
-    }
-  }
+      divisions = read('divisions', divisions);
+      numerator = read(native ? 'sigN' : 'beats', numerator);
+      denominator = read(native ? 'sigD' : 'beat-type', denominator);
+      if (divisions <= 0 ||
+          numerator <= 0 ||
+          numerator > 32 ||
+          !const [1, 2, 4, 8, 16, 32].contains(denominator)) {
+        throw FormatException('第 $number 小节的拍号或时值单位无效。');
+      }
+      final expected = numerator * 4.0 / denominator;
+      final fifths = field(native ? 'accidental' : 'fifths');
+      if (fifths != null && key == null) {
+        final index = (int.tryParse(fifths) ?? 0) + 7;
+        const keys = [
+          'Cb',
+          'Gb',
+          'Db',
+          'Ab',
+          'Eb',
+          'Bb',
+          'F',
+          'C',
+          'G',
+          'D',
+          'A',
+          'E',
+          'B',
+          'F#',
+          'C#',
+        ];
+        const minor = [
+          'Ab',
+          'Eb',
+          'Bb',
+          'F',
+          'C',
+          'G',
+          'D',
+          'A',
+          'E',
+          'B',
+          'F#',
+          'C#',
+          'G#',
+          'D#',
+          'A#',
+        ];
+        if (index >= 0 && index < keys.length) {
+          key = field('mode') == 'minor'
+              ? '${minor[index]} minor'
+              : '${keys[index]} Major';
+        }
+      }
+      final sign = field(native ? 'concertClefType' : 'sign');
+      if (sign != null) {
+        clef = switch (sign) {
+          'F' => ScoreClef.bass,
+          'G' => ScoreClef.treble,
+          'C4' => ScoreClef.tenor,
+          'C' when field('line') == '4' => ScoreClef.tenor,
+          _ => throw FormatException('第 $number 小节的谱号暂不支持，请改用低音、次中音或高音谱号。'),
+        };
+      }
 
-  /// Parses MuseScore native XML (.mscx)
-  static MusicalScore? _parseMscxString(String xmlString, String titleFallback) {
-    try {
-      final document = XmlDocument.parse(xmlString);
-      final scoreElem = document.findAllElements('Score').firstOrNull;
-      if (scoreElem == null) return null;
-
-      final measures = <ScoreMeasure>[];
-      int noteIdCounter = 0;
-      double currentBeat = 0.0;
-      int measureNumber = 1;
-
-      final measureElements = document.findAllElements('Measure');
-
-      for (final mElem in measureElements) {
-        final notesInMeasure = <ScoreNote>[];
-
-        // In MuseScore MSCX, notes are in Voice -> Chord or Rest
-        final voiceElem = mElem.findElements('voice').firstOrNull ?? mElem;
-
-        for (final child in voiceElem.children) {
-          if (child is! XmlElement) continue;
-
-          if (child.name.local == 'Chord') {
-            final durationType = child.findElements('durationType').firstOrNull?.innerText ?? 'quarter';
-            final durationBeats = _durationStringToBeat(durationType);
-
-            final noteElem = child.findElements('Note').firstOrNull;
-            if (noteElem != null) {
-              final pitchStr = noteElem.findElements('pitch').firstOrNull?.innerText;
-              final midi = int.tryParse(pitchStr ?? '') ?? 50;
-
-              final octave = (midi ~/ 12) - 1;
-              final noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-              final noteName = noteNames[midi % 12];
-
-              final note = ScoreNote(
-                id: noteIdCounter++,
-                midi: midi,
-                noteName: noteName,
-                octave: octave,
-                durationBeats: durationBeats,
-                startBeat: currentBeat,
-                measureNumber: measureNumber,
-                isRest: false,
-              );
-              notesInMeasure.add(note);
-              currentBeat += durationBeats;
-            }
-          } else if (child.name.local == 'Rest') {
-            final durationType = child.findElements('durationType').firstOrNull?.innerText ?? 'quarter';
-            final durationBeats = _durationStringToBeat(durationType);
-
-            final restNote = ScoreNote(
-              id: noteIdCounter++,
-              midi: 0,
-              noteName: 'R',
-              octave: 0,
-              durationBeats: durationBeats,
-              startBeat: currentBeat,
-              measureNumber: measureNumber,
-              isRest: true,
+      final notes = <ScoreNote>[];
+      final start = beat;
+      for (final n in seq.childElements) {
+        final tag = n.name.local;
+        if (native ? tag != 'Chord' && tag != 'Rest' : tag != 'note') continue;
+        final rest = native ? tag == 'Rest' : n.getElement('rest') != null;
+        final d = native
+            ? _nativeDuration(n, expected)
+            : (double.tryParse(n.getElement('duration')?.innerText ?? '') ??
+                      0) /
+                  divisions;
+        if (!d.isFinite || d <= 0 || d > expected + 1e-6) {
+          throw FormatException('第 $number 小节有无效的音符时值。');
+        }
+        int midi = 0, octave = 0;
+        String name = 'R';
+        if (!rest) {
+          if (native) {
+            final chord = n.findElements('Note');
+            if (chord.length != 1) throw const FormatException(_single);
+            final note = chord.single;
+            midi =
+                int.tryParse(note.getElement('pitch')?.innerText ?? '') ?? -1;
+            octave = midi ~/ 12 - 1;
+            final tpc = int.tryParse(note.getElement('tpc')?.innerText ?? '');
+            const tpcNames = [
+              'Fb',
+              'Cb',
+              'Gb',
+              'Db',
+              'Ab',
+              'Eb',
+              'Bb',
+              'F',
+              'C',
+              'G',
+              'D',
+              'A',
+              'E',
+              'B',
+              'F#',
+              'C#',
+              'G#',
+              'D#',
+              'A#',
+              'E#',
+              'B#',
+            ];
+            name = tpc != null && tpc >= 6 && tpc <= 26
+                ? tpcNames[tpc - 6]
+                : const [
+                    'C',
+                    'C#',
+                    'D',
+                    'D#',
+                    'E',
+                    'F',
+                    'F#',
+                    'G',
+                    'G#',
+                    'A',
+                    'A#',
+                    'B',
+                  ][midi % 12];
+            if (name == 'B#') octave--;
+            if (name == 'Cb') octave++;
+          } else {
+            final pitch = n.getElement('pitch');
+            final step = pitch
+                ?.getElement('step')
+                ?.innerText
+                .trim()
+                .toUpperCase();
+            final alter = double.tryParse(
+              pitch?.getElement('alter')?.innerText ?? '0',
             );
-            notesInMeasure.add(restNote);
-            currentBeat += durationBeats;
+            final natural = const {
+              'C': 0,
+              'D': 2,
+              'E': 4,
+              'F': 5,
+              'G': 7,
+              'A': 9,
+              'B': 11,
+            }[step];
+            octave =
+                int.tryParse(pitch?.getElement('octave')?.innerText ?? '') ??
+                -1;
+            if (natural == null || !const [-1, 0, 1].contains(alter)) {
+              throw FormatException('第 $number 小节含无法识别的音高。');
+            }
+            midi = (octave + 1) * 12 + natural + alter!.toInt();
+            name =
+                '$step${alter == 1
+                    ? "#"
+                    : alter == -1
+                    ? "b"
+                    : ""}';
+          }
+          if (midi < 36 || midi > 84) {
+            throw FormatException('第 $number 小节的音高超出当前跟练范围 C2–C6，请核对分谱。');
           }
         }
-
-        if (notesInMeasure.isNotEmpty) {
-          measures.add(ScoreMeasure(
-            number: measureNumber++,
-            timeSignatureNumerator: 4,
-            timeSignatureDenominator: 4,
-            clef: ScoreClef.bass,
-            notes: notesInMeasure,
-          ));
-        }
+        notes.add(
+          ScoreNote(
+            id: id++,
+            midi: midi,
+            noteName: name,
+            octave: octave,
+            durationBeats: d,
+            startBeat: beat,
+            measureNumber: number,
+            isRest: rest,
+            clef: clef,
+          ),
+        );
+        beat += d;
       }
-
-      return MusicalScore(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        title: titleFallback.replaceAll('.mscz', '').replaceAll('.mscx', ''),
-        composer: 'MuseScore Import',
-        measures: measures,
+      if (notes.isEmpty || beat - start > expected + 1e-6) {
+        throw FormatException('第 $number 小节为空或时值超过拍号，请核对分谱。');
+      }
+      measures.add(
+        ScoreMeasure(
+          number: number,
+          notes: notes,
+          clef: clef,
+          timeSignatureNumerator: numerator,
+          timeSignatureDenominator: denominator,
+          isPickup: number == 1 && beat - start < expected - 1e-6,
+        ),
       );
-    } catch (e) {
-      debugPrint('MSCX parsing error: $e');
-      return null;
     }
+    final result = MusicalScore(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: title.isEmpty ? fallbackTitle : title,
+      composer: composer ?? '导入分谱',
+      keySignature: key ?? '未标调号',
+      tempoBpm: bpm,
+      measures: measures,
+      teachingFocus: bpmList.toSet().length > 1
+          ? '按开头速度练习，暂不自动变速'
+          : '单声部练习，注意音准和节拍',
+    );
+    if (result.totalNotesCount == 0) {
+      throw const FormatException('只有休止符，未找到可跟练的音符。');
+    }
+    return result;
   }
 
-  static double _durationStringToBeat(String type) {
-    switch (type.toLowerCase()) {
-      case 'whole': return 4.0;
-      case 'half': return 2.0;
-      case 'quarter': return 1.0;
-      case 'eighth': return 0.5;
-      case '16th': return 0.25;
-      case '32nd': return 0.125;
-      default: return 1.0;
-    }
-  }
-
-  static int _calculateMidi(String step, int octave, int alter) {
-    int semitones = 0;
-    switch (step.toUpperCase()) {
-      case 'C': semitones = 0; break;
-      case 'D': semitones = 2; break;
-      case 'E': semitones = 4; break;
-      case 'F': semitones = 5; break;
-      case 'G': semitones = 7; break;
-      case 'A': semitones = 9; break;
-      case 'B': semitones = 11; break;
-    }
-    return ((octave + 1) * 12) + semitones + alter;
+  static double _nativeDuration(XmlElement n, double measureLength) {
+    final value = switch (n.getElement('durationType')?.innerText.trim()) {
+      'measure' => measureLength,
+      'whole' => 4.0,
+      'half' => 2.0,
+      'quarter' => 1.0,
+      'eighth' => .5,
+      '16th' => .25,
+      '32nd' => .125,
+      '64th' => .0625,
+      _ => throw const FormatException('存在未支持的时值，请改用 MusicXML 分谱。'),
+    };
+    final dots = int.tryParse(n.getElement('dots')?.innerText ?? '0');
+    return value *
+        switch (dots) {
+          0 => 1,
+          1 => 1.5,
+          2 => 1.75,
+          _ => throw const FormatException('暂不支持该附点节奏。'),
+        };
   }
 }

@@ -1,0 +1,256 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import '../core/score/score_model.dart';
+
+enum CelloTrackMode {
+  metronomeOnly('仅节拍器'),
+  solo('静音'),
+  melodyOnly('仅琴声'),
+  full('琴声与节拍');
+
+  final String label;
+  const CelloTrackMode(this.label);
+  bool get melody => this == full || this == melodyOnly;
+  bool get metronome => this == full || this == metronomeOnly;
+}
+
+class PracticeOptions {
+  final double bpm;
+  final int start, end;
+  final bool loop, hand, replay, trajectory;
+  final CelloTrackMode track;
+  const PracticeOptions({
+    required this.bpm,
+    required this.start,
+    required this.end,
+    this.loop = false,
+    this.hand = true,
+    this.replay = false,
+    this.trajectory = false,
+    this.track = CelloTrackMode.metronomeOnly,
+  });
+  PracticeOptions section(int from, int to, double tempo) => PracticeOptions(
+    bpm: tempo,
+    start: from,
+    end: to,
+    track: track,
+    replay: replay,
+    hand: hand,
+    trajectory: trajectory,
+  );
+}
+
+String tempoLabel(double bpm) => bpm.toStringAsFixed(
+  bpm == bpm.round() ? 0 : (bpm * 10 == (bpm * 10).round() ? 1 : 2),
+);
+
+Future<PracticeOptions?> editPractice(
+  BuildContext context,
+  MusicalScore score,
+  PracticeOptions options,
+  int index, {
+  required bool canRecord,
+  required bool withTempo,
+  required bool withTracks,
+}) {
+  var bpm = options.bpm;
+  var start = options.start, end = options.end;
+  var track = options.track;
+  var loop = options.loop,
+      hand = options.hand,
+      replay = options.replay,
+      trajectory = options.trajectory;
+  final last = score.allNotes.length - 1;
+  return showModalBottomSheet<PracticeOptions>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .76,
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [
+                    if (withTempo) ...[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          IconButton(
+                            tooltip: '减速',
+                            onPressed: () =>
+                                update(() => bpm = (bpm - 5).clamp(10, 300)),
+                            icon: const Icon(Icons.remove_circle_outline),
+                          ),
+                          Flexible(
+                            child: Text(
+                              '${tempoLabel(bpm)} BPM',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 21,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '加速',
+                            onPressed: () =>
+                                update(() => bpm = (bpm + 5).clamp(10, 300)),
+                            icon: const Icon(Icons.add_circle_outline),
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          for (final speed in [.5, .75, 1.0])
+                            ChoiceChip(
+                              label: Text('$speed×'),
+                              selected: bpm == score.tempoBpm * speed,
+                              onSelected: (_) =>
+                                  update(() => bpm = score.tempoBpm * speed),
+                            ),
+                        ],
+                      ),
+                      const Divider(height: 22),
+                    ],
+                    if (withTracks) ...[
+                      DropdownButtonFormField<CelloTrackMode>(
+                        initialValue: track,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: '伴音输出',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (final t in CelloTrackMode.values)
+                            DropdownMenuItem(value: t, child: Text(t.label)),
+                        ],
+                        onChanged: (value) => update(() => track = value!),
+                      ),
+                      if (track.melody)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                            '请戴耳机，避免伴音被识别为自己的演奏。',
+                            style: TextStyle(color: Color(0xff9a411c)),
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 16),
+                    Text(
+                      '练习范围　${start + 1} – ${end + 1} 音',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (last > 0)
+                      RangeSlider(
+                        min: 0,
+                        max: last.toDouble(),
+                        divisions: last,
+                        values: RangeValues(start.toDouble(), end.toDouble()),
+                        labels: RangeLabels('${start + 1}', '${end + 1}'),
+                        onChanged: (v) => update(() {
+                          start = v.start.round();
+                          end = v.end.round();
+                        }),
+                      ),
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => update(() {
+                            start = index;
+                            if (end < start) end = last;
+                          }),
+                          child: const Text('当前设为 A'),
+                        ),
+                        TextButton(
+                          onPressed: () => update(() {
+                            end = index;
+                            if (start > end) start = 0;
+                          }),
+                          child: const Text('当前设为 B'),
+                        ),
+                        TextButton(
+                          onPressed: () => update(() {
+                            start = 0;
+                            end = last;
+                            loop = false;
+                          }),
+                          child: const Text('全曲'),
+                        ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: loop,
+                      onChanged: (v) => update(() => loop = v),
+                      title: const Text('A–B 循环'),
+                      subtitle: Text(
+                        canRecord ? '每轮有效练习单独存档。暂停后可查看当前轮报告。' : '从 A 到 B 重复播放。',
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: hand,
+                      onChanged: (v) => update(() => hand = v),
+                      title: const Text('指板手型参考'),
+                    ),
+                    if (canRecord) ...[
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: trajectory,
+                        onChanged: (v) => update(() => trajectory = v),
+                        title: const Text('乐谱音准轨迹'),
+                      ),
+                      if (defaultTargetPlatform == TargetPlatform.android)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: replay,
+                          onChanged: (v) => update(() => replay = v),
+                          title: const Text('练后回听录音'),
+                          subtitle: const Text(
+                            '仅保留当前轮前 3 分钟。进入下一轮、关闭报告或退出即清除，不上传。',
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      PracticeOptions(
+                        bpm: bpm,
+                        start: start,
+                        end: end,
+                        loop: loop,
+                        hand: hand,
+                        track: track,
+                        replay: replay,
+                        trajectory: trajectory,
+                      ),
+                    ),
+                    child: const Text('应用设置'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}

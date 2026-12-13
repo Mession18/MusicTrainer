@@ -3,8 +3,8 @@ import '../cello/cello_constants.dart';
 import '../cello/fingerboard_mapper.dart';
 
 enum ScoreClef {
-  bass,   // F clef (standard cello)
-  tenor,  // C clef (higher positions)
+  bass, // F clef (standard cello)
+  tenor, // C clef (higher positions)
   treble, // G clef (high thumb position)
 }
 
@@ -15,10 +15,11 @@ class ScoreNote {
   final String noteName;
   final int octave;
   final double durationBeats; // 1.0 = Quarter note, 0.5 = Eighth note, etc.
-  final double startBeat;     // Offset from start of score in beats
+  final double startBeat; // Offset from start of score in beats
   final int measureNumber;
   final bool isRest;
-  final String? accidental;   // '#', 'b', null
+  final ScoreClef clef;
+  final String? accidental; // '#', 'b', null
   final CelloFingering? recommendedFingering;
 
   // Runtime evaluation fields during practice
@@ -35,9 +36,19 @@ class ScoreNote {
     required this.startBeat,
     required this.measureNumber,
     this.isRest = false,
-    this.accidental,
+    this.clef = ScoreClef.bass,
+    String? accidental,
     CelloFingering? fingering,
-  }) : recommendedFingering = fingering ?? (isRest ? null : FingerboardMapper.getRecommendedFingering(midi));
+  }) : accidental =
+           accidental ??
+           (noteName.endsWith('#')
+               ? '#'
+               : noteName.endsWith('b')
+               ? 'b'
+               : null),
+       recommendedFingering =
+           fingering ??
+           (isRest ? null : FingerboardMapper.getRecommendedFingering(midi));
 
   String get displayName => isRest ? '休止' : '$noteName$octave';
 
@@ -55,17 +66,48 @@ class ScoreMeasure {
   final int timeSignatureDenominator;
   final ScoreClef clef;
   final List<ScoreNote> notes;
+  final bool isPickup;
 
   const ScoreMeasure({
     required this.number,
     this.timeSignatureNumerator = 4,
     this.timeSignatureDenominator = 4,
     this.clef = ScoreClef.bass,
+    this.isPickup = false,
     required this.notes,
   });
 
   double get durationBeats =>
       (timeSignatureNumerator * 4.0) / timeSignatureDenominator;
+
+  // The shared score timeline is measured in quarter notes, even for 6/8.
+  double get beatStep => 4.0 / timeSignatureDenominator;
+  double get startBeat => notes.isEmpty ? 0 : notes.first.startBeat;
+  double get actualDurationBeats => notes.isEmpty
+      ? 0
+      : notes.last.startBeat + notes.last.durationBeats - startBeat;
+  double get pickupOffset => isPickup
+      ? (durationBeats - actualDurationBeats).clamp(0.0, durationBeats)
+      : 0;
+
+  int beatNumberAt(double absoluteBeat) {
+    final local = absoluteBeat - startBeat + pickupOffset;
+    return ((local / beatStep + 1e-8).floor() + 1).clamp(
+      1,
+      timeSignatureNumerator,
+    );
+  }
+
+  Iterable<double> get clickBeats sync* {
+    final offset = pickupOffset;
+    final length = actualDurationBeats;
+    for (int i = 0; i < timeSignatureNumerator; i++) {
+      final local = i * beatStep - offset;
+      if (local >= -1e-8 && local < length - 1e-8) {
+        yield startBeat + local.clamp(0.0, length);
+      }
+    }
+  }
 }
 
 /// Complete score representation.

@@ -11,8 +11,10 @@ class BowingScreen extends StatefulWidget {
   State<BowingScreen> createState() => _BowingScreenState();
 }
 
-class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderStateMixin {
+class _BowingScreenState extends State<BowingScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  late final AppLifecycleListener _lifecycle;
   final ToneAudioService _audioService = ToneAudioService();
 
   // Contact Zone State
@@ -25,21 +27,60 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
   // Technique Filter State
   String _selectedCategory = '全部';
   String? _currentlyPlayingTechId;
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    _lifecycle = AppLifecycleListener(onHide: _stopPreview);
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _audioService.stop();
     _tabController.dispose();
     super.dispose();
   }
 
+  void _stopPreview() {
+    ++_request;
+    _audioService.stop();
+    if (mounted) {
+      setState(() {
+        _isPlayingZoneTone = false;
+        _currentlyPlayingTechId = null;
+      });
+    }
+  }
+
+  Future<void> _finishPreview(int request, double duration) async {
+    if (!mounted || request != _request) return;
+    final error = _audioService.lastError;
+    if (error == null) {
+      await Future<void>.delayed(
+        Duration(milliseconds: (duration * 1000).round()),
+      );
+    } else {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    }
+    if (mounted && request == _request) {
+      setState(() {
+        _isPlayingZoneTone = false;
+        _currentlyPlayingTechId = null;
+      });
+    }
+  }
+
   void _playContactZonePreview(BowingContactZone zone) async {
-    setState(() => _isPlayingZoneTone = true);
+    final request = ++_request;
+    setState(() {
+      _currentlyPlayingTechId = null;
+      _isPlayingZoneTone = true;
+    });
     // Play D3 (146.83Hz) or A3 (220Hz) with the zone's specific harmonic brightness
     await _audioService.playCustomTone(
       frequency: 146.83,
@@ -47,40 +88,41 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
       brightness: zone.harmonicBrightness,
       volume: 0.9,
     );
-    if (mounted) {
-      setState(() => _isPlayingZoneTone = false);
-    }
+    await _finishPreview(request, 1.2);
   }
 
   void _playTechniqueDemo(BowingTechnique tech) async {
-    setState(() => _currentlyPlayingTechId = tech.id);
-    await _audioService.playBowingPhrase(tech);
-    if (mounted) {
-      // Keep playing indicator active for the full phrase duration
-      final totalSec = tech.phraseNotes.fold(0.0, (sum, n) => sum + n.durationSeconds);
-      Future.delayed(Duration(milliseconds: (totalSec * 1000).toInt() + 100), () {
-        if (mounted && _currentlyPlayingTechId == tech.id) {
-          setState(() => _currentlyPlayingTechId = null);
-        }
-      });
+    if (_currentlyPlayingTechId == tech.id) {
+      _stopPreview();
+      return;
     }
+    final request = ++_request;
+    setState(() {
+      _isPlayingZoneTone = false;
+      _currentlyPlayingTechId = tech.id;
+    });
+    await _audioService.playBowingPhrase(tech);
+    await _finishPreview(
+      request,
+      tech.phraseNotes.fold<double>(0, (sum, n) => sum + n.durationSeconds),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
-          children: [
-            Text('🎻 大提琴右手运弓工坊', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-          ],
+        title: const Text(
+          '右手运弓工坊',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
-          labelColor: const Color(0xFF6C5CE7),
+          tabAlignment: TabAlignment.start,
+          labelColor: const Color(0xFF17614F),
           unselectedLabelColor: Colors.grey,
-          indicatorColor: const Color(0xFF6C5CE7),
+          indicatorColor: const Color(0xFF17614F),
           indicatorWeight: 3,
           tabs: const [
             Tab(icon: Icon(Icons.blur_linear, size: 20), text: '发音点与三要素'),
@@ -117,7 +159,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [Color(0xFF1E3C72), Color(0xFF2A5298)],
+              colors: [Color(0xFF173F37), Color(0xFF246352)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -137,16 +179,26 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 children: [
                   Icon(Icons.format_quote, color: Colors.amberAccent, size: 24),
                   SizedBox(width: 8),
-                  Text(
-                    '提琴音准在左手 · 歌唱灵魂在右手',
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                  Expanded(
+                    child: Text(
+                      '听一听不同发音点的音色',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ],
               ),
               SizedBox(height: 8),
               Text(
-                '运弓是声音的发声源。大提琴宏厚沉稳、极富人声共鸣的音质，由弓速、重力与接触点三者的微妙物理平衡决定。',
-                style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                '弓速、重量和弓毛接触琴弦的位置都会改变音色。下面的合成示范方便你比较音色明暗。',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
               ),
             ],
           ),
@@ -157,15 +209,17 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              '🎯 发音接触点 5 区演示 (Sound Point)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            const Expanded(
+              child: Text(
+                '五个发音区域',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
             ),
             IconButton(
               tooltip: '试听当前发音点音色',
               icon: Icon(
                 _isPlayingZoneTone ? Icons.volume_up : Icons.volume_down,
-                color: const Color(0xFF6C5CE7),
+                color: const Color(0xFF17614F),
               ),
               onPressed: () => _playContactZonePreview(activeZone),
             ),
@@ -173,8 +227,8 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         ),
         const SizedBox(height: 6),
         const Text(
-          '轻按不同区域，感受从琴马(Ponticello)到指板(Tasto)的泛音与色彩变化：',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          '选择区域试听，从靠近琴马到靠近指板依次比较。',
+          style: TextStyle(fontSize: 14, color: Color(0xff52665d)),
         ),
         const SizedBox(height: 12),
 
@@ -182,7 +236,9 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         Container(
           padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(80),
+            color: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withAlpha(80),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.grey.withAlpha(50)),
           ),
@@ -196,13 +252,25 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                     children: [
                       Icon(Icons.rectangle, size: 14, color: Colors.brown),
                       SizedBox(width: 4),
-                      Text('琴马 (Bridge)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text(
+                        '琴马',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
                     ],
                   ),
-                  Text('琴弦振动有效发音带', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  Expanded(child: Divider(indent: 12, endIndent: 12)),
                   Row(
                     children: [
-                      Text('指板 (Fingerboard)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text(
+                        '指板',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
                       SizedBox(width: 4),
                       Icon(Icons.line_weight, size: 14, color: Colors.black87),
                     ],
@@ -227,22 +295,24 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0xFF6C5CE7)
+                              ? const Color(0xFF17614F)
                               : Theme.of(context).colorScheme.surface,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: isSelected
-                                ? const Color(0xFF6C5CE7)
+                                ? const Color(0xFF17614F)
                                 : Colors.grey.withAlpha(70),
                             width: isSelected ? 2 : 1,
                           ),
                           boxShadow: isSelected
                               ? [
                                   BoxShadow(
-                                    color: const Color(0xFF6C5CE7).withAlpha(80),
+                                    color: const Color(
+                                      0xFF17614F,
+                                    ).withAlpha(80),
                                     blurRadius: 8,
                                     offset: const Offset(0, 2),
-                                  )
+                                  ),
                                 ]
                               : null,
                         ),
@@ -251,7 +321,9 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                             Text(
                               '${z.zoneNumber}区',
                               style: TextStyle(
-                                color: isSelected ? Colors.white : Colors.black87,
+                                color: isSelected
+                                    ? Colors.white
+                                    : Colors.black87,
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                               ),
@@ -260,9 +332,13 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                             Text(
                               idx == 0
                                   ? '靠琴马'
-                                  : (idx == 2 ? '黄金点' : (idx == 4 ? '靠指板' : '过渡')),
+                                  : (idx == 2
+                                        ? '黄金点'
+                                        : (idx == 4 ? '靠指板' : '过渡')),
                               style: TextStyle(
-                                color: isSelected ? Colors.white70 : Colors.grey,
+                                color: isSelected
+                                    ? Colors.white70
+                                    : Colors.grey,
                                 fontSize: 10,
                               ),
                             ),
@@ -284,7 +360,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF6C5CE7).withAlpha(60)),
+            border: Border.all(color: const Color(0xFF17614F).withAlpha(60)),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withAlpha(20),
@@ -299,18 +375,27 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    activeZone.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF6C5CE7)),
+                  Expanded(
+                    child: Text(
+                      activeZone.name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: Color(0xFF17614F),
+                      ),
+                    ),
                   ),
                   ElevatedButton.icon(
                     onPressed: () => _playContactZonePreview(activeZone),
                     icon: const Icon(Icons.volume_up, size: 16),
                     label: const Text('播放音色'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF6C5CE7),
+                      backgroundColor: const Color(0xFF17614F),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
                       textStyle: const TextStyle(fontSize: 12),
                     ),
                   ),
@@ -318,7 +403,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               ),
               Text(
                 '术语: ${activeZone.italianTerm}',
-                style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 12, color: Colors.grey),
+                style: const TextStyle(
+                  fontStyle: FontStyle.italic,
+                  fontSize: 12,
+                  color: Colors.grey,
+                ),
               ),
               const Divider(height: 20),
               _buildDetailRow('音色特质', activeZone.timbreQuality),
@@ -327,7 +416,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               const SizedBox(height: 6),
               Text(
                 activeZone.description,
-                style: const TextStyle(fontSize: 12, height: 1.4, color: Colors.black87),
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: Colors.black87,
+                ),
               ),
             ],
           ),
@@ -336,11 +429,13 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
 
         // 3 Physical Pillars Cards
         const Text(
-          '⚖️ 运弓发音三要素 (The 3 Pillars of Tone)',
+          '运弓发音三要素',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 12),
-        ...CelloBowingPedagogy.pillars.map((pillar) => _buildPillarCard(pillar)),
+        ...CelloBowingPedagogy.pillars.map(
+          (pillar) => _buildPillarCard(pillar),
+        ),
       ],
     );
   }
@@ -355,7 +450,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             width: 70,
             child: Text(
               '$label:',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                color: Colors.grey,
+              ),
             ),
           ),
           Expanded(
@@ -378,7 +477,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         leading: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: const Color(0xFF6C5CE7).withAlpha(20),
+            color: const Color(0xFF17614F).withAlpha(20),
             shape: BoxShape.circle,
           ),
           child: Text(pillar.icon, style: const TextStyle(fontSize: 20)),
@@ -409,7 +508,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 Expanded(
                   child: Text(
                     '物理原理: ${pillar.physicsRule}',
-                    style: const TextStyle(fontSize: 12, color: Colors.blueGrey, height: 1.4),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.blueGrey,
+                      height: 1.4,
+                    ),
                   ),
                 ),
               ],
@@ -418,7 +521,10 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
           const SizedBox(height: 10),
           const Align(
             alignment: Alignment.centerLeft,
-            child: Text('大师实操贴士:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+            child: Text(
+              '大师实操贴士:',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
           ),
           const SizedBox(height: 6),
           ...pillar.practicalTips.map(
@@ -427,9 +533,18 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('• ', style: TextStyle(color: Color(0xFF6C5CE7), fontWeight: FontWeight.bold)),
+                  const Text(
+                    '• ',
+                    style: TextStyle(
+                      color: Color(0xFF17614F),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   Expanded(
-                    child: Text(tip, style: const TextStyle(fontSize: 12, height: 1.35)),
+                    child: Text(
+                      tip,
+                      style: const TextStyle(fontSize: 12, height: 1.35),
+                    ),
                   ),
                 ],
               ),
@@ -466,7 +581,9 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(70),
+            color: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withAlpha(70),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.grey.withAlpha(60)),
           ),
@@ -476,10 +593,22 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               const Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('⊓ 弓根 (0%)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  Text('⚖️ 平衡点', style: TextStyle(fontSize: 11, color: Colors.deepPurple)),
-                  Text('中弓 (50%)', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                  Text('∨ 弓尖 (100%)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  Text(
+                    '弓根',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  Text(
+                    '平衡点',
+                    style: TextStyle(fontSize: 12, color: Color(0xff855122)),
+                  ),
+                  Text(
+                    '中弓',
+                    style: TextStyle(fontSize: 12, color: Color(0xff52665d)),
+                  ),
+                  Text(
+                    '弓尖',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -488,35 +617,44 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
-                  height: 38,
+                  height: 54,
                   child: Row(
                     children: List.generate(segments.length, (idx) {
                       final seg = segments[idx];
                       final isSelected = idx == _selectedSegmentIndex;
-                      final flex = ((seg.endPercent - seg.startPercent) * 100).round();
+                      final flex = ((seg.endPercent - seg.startPercent) * 100)
+                          .round();
 
                       return Expanded(
                         flex: flex,
                         child: GestureDetector(
-                          onTap: () => setState(() => _selectedSegmentIndex = idx),
+                          onTap: () =>
+                              setState(() => _selectedSegmentIndex = idx),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             decoration: BoxDecoration(
                               color: isSelected
-                                  ? const Color(0xFF6C5CE7)
-                                  : (idx % 2 == 0 ? const Color(0xFF4CA1AF) : const Color(0xFF2C3E50)),
+                                  ? const Color(0xFF17614F)
+                                  : (idx % 2 == 0
+                                        ? const Color(0xFF4CA1AF)
+                                        : const Color(0xFF173F37)),
                               border: Border.all(
-                                color: isSelected ? Colors.white : Colors.transparent,
+                                color: isSelected
+                                    ? Colors.white
+                                    : Colors.transparent,
                                 width: isSelected ? 2.5 : 0,
                               ),
                             ),
                             alignment: Alignment.center,
-                            child: Text(
-                              seg.name.split(' ')[0],
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                seg.name.split(' ').first,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                           ),
@@ -542,7 +680,10 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF6C5CE7).withAlpha(80), width: 1.5),
+            border: Border.all(
+              color: const Color(0xFF17614F).withAlpha(80),
+              width: 1.5,
+            ),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withAlpha(20),
@@ -555,40 +696,50 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF6C5CE7).withAlpha(30),
-                          shape: BoxShape.circle,
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF17614F).withAlpha(30),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      activeSegment.symbol,
+                      style: const TextStyle(fontSize: 18),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          activeSegment.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
                         ),
-                        child: Text(activeSegment.symbol, style: const TextStyle(fontSize: 18)),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            activeSegment.name,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        Text(
+                          '${activeSegment.italianName} (${(activeSegment.startPercent * 100).toInt()}% ~ ${(activeSegment.endPercent * 100).toInt()}%)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                            fontStyle: FontStyle.italic,
                           ),
-                          Text(
-                            '${activeSegment.italianName} (${(activeSegment.startPercent * 100).toInt()}% ~ ${(activeSegment.endPercent * 100).toInt()}%)',
-                            style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
               const Divider(height: 24),
 
               // Physics
-              const Text('⚙️ 物理力矩特性:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text(
+                '⚙️ 物理力矩特性:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
               const SizedBox(height: 4),
               Text(
                 activeSegment.physicsFeature,
@@ -597,7 +748,14 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               const SizedBox(height: 12),
 
               // Arm Mechanics
-              const Text('💪 右臂生理力学要求:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.deepOrange)),
+              const Text(
+                '💪 右臂生理力学要求:',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: Colors.deepOrange,
+                ),
+              ),
               const SizedBox(height: 4),
               Text(
                 activeSegment.armMechanics,
@@ -606,7 +764,10 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               const SizedBox(height: 14),
 
               // Techniques
-              const Text('🎯 常驻代表弓法:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text(
+                '🎯 常驻代表弓法:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
@@ -614,7 +775,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 children: activeSegment.techniquesUsed.map((t) {
                   return Chip(
                     label: Text(t, style: const TextStyle(fontSize: 11)),
-                    backgroundColor: const Color(0xFF6C5CE7).withAlpha(20),
+                    backgroundColor: const Color(0xFF17614F).withAlpha(20),
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                   );
                 }).toList(),
@@ -650,10 +811,12 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 child: ChoiceChip(
                   label: Text(cat),
                   selected: isSelected,
-                  selectedColor: const Color(0xFF6C5CE7),
+                  selectedColor: const Color(0xFF17614F),
                   labelStyle: TextStyle(
                     color: isSelected ? Colors.white : Colors.black87,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontWeight: isSelected
+                        ? FontWeight.bold
+                        : FontWeight.normal,
                   ),
                   onSelected: (_) => setState(() => _selectedCategory = cat),
                 ),
@@ -687,9 +850,12 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                   child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF6C5CE7).withAlpha(25),
+                          color: const Color(0xFF17614F).withAlpha(25),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
@@ -697,7 +863,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
-                            color: Color(0xFF6C5CE7),
+                            color: Color(0xFF17614F),
                           ),
                         ),
                       ),
@@ -708,11 +874,18 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                           children: [
                             Text(
                               tech.name,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
                             ),
                             Text(
                               tech.italianName,
-                              style: const TextStyle(fontSize: 11, color: Colors.grey, fontStyle: FontStyle.italic),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey,
+                                fontStyle: FontStyle.italic,
+                              ),
                             ),
                           ],
                         ),
@@ -723,15 +896,27 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                 ElevatedButton.icon(
                   onPressed: () => _playTechniqueDemo(tech),
                   icon: Icon(
-                    _currentlyPlayingTechId == tech.id ? Icons.volume_up : Icons.play_arrow,
+                    _currentlyPlayingTechId == tech.id
+                        ? Icons.volume_up
+                        : Icons.play_arrow,
                     size: 16,
                   ),
-                  label: Text(_currentlyPlayingTechId == tech.id ? '示范播放中' : '小节试听'),
+                  label: Text(
+                    _currentlyPlayingTechId == tech.id ? '示范播放中' : '小节试听',
+                  ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _currentlyPlayingTechId == tech.id ? const Color(0xFFE67E22) : const Color(0xFF6C5CE7),
+                    backgroundColor: _currentlyPlayingTechId == tech.id
+                        ? const Color(0xFFE67E22)
+                        : const Color(0xFF17614F),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -741,7 +926,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             // Short summary
             Text(
               tech.shortDesc,
-              style: const TextStyle(fontSize: 13, height: 1.35, color: Colors.black87),
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.35,
+                color: Colors.black87,
+              ),
             ),
             const SizedBox(height: 10),
 
@@ -749,40 +938,65 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF6C5CE7).withAlpha(15),
+                color: const Color(0xFF17614F).withAlpha(15),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF6C5CE7).withAlpha(45)),
+                border: Border.all(
+                  color: const Color(0xFF17614F).withAlpha(45),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.library_music, size: 16, color: Color(0xFF6C5CE7)),
+                          const Icon(
+                            Icons.library_music,
+                            size: 16,
+                            color: Color(0xFF17614F),
+                          ),
                           const SizedBox(width: 6),
-                          Text(
-                            tech.excerptTitle,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF6C5CE7)),
+                          Expanded(
+                            child: Text(
+                              tech.excerptTitle,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Color(0xFF17614F),
+                              ),
+                            ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 5),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF6C5CE7).withAlpha(30),
+                          color: const Color(0xFF17614F).withAlpha(30),
                           borderRadius: BorderRadius.circular(6),
                         ),
-                        child: Text(tech.excerptWork, style: const TextStyle(fontSize: 10, color: Color(0xFF6C5CE7))),
+                        child: Text(
+                          tech.excerptWork,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF17614F),
+                          ),
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.surface,
                       borderRadius: BorderRadius.circular(8),
@@ -790,13 +1004,21 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                     ),
                     child: Text(
                       '旋律音符: ${tech.excerptNotesDisplay}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF2C3E50)),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: Color(0xFF173F37),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     tech.excerptDescription,
-                    style: const TextStyle(fontSize: 11, color: Colors.black87, height: 1.35),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.black87,
+                      height: 1.35,
+                    ),
                   ),
                 ],
               ),
@@ -807,13 +1029,18 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest.withAlpha(50),
+                color: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest.withAlpha(50),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('动作机理: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text(
+                    '动作机理: ',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
                   Expanded(
                     child: Text(
                       tech.mechanics,
@@ -830,40 +1057,74 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               tilePadding: EdgeInsets.zero,
               title: const Text(
                 '查看科学练习指南与误区警示',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF6C5CE7)),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF17614F),
+                ),
               ),
               children: [
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('🎯 推荐练习步骤:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  child: Text(
+                    '🎯 推荐练习步骤:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
                 ),
                 const SizedBox(height: 4),
-                ...tech.practiceSteps.map((step) => Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('• ', style: TextStyle(color: Color(0xFF6C5CE7))),
-                          Expanded(child: Text(step, style: const TextStyle(fontSize: 11, height: 1.3))),
-                        ],
-                      ),
-                    )),
+                ...tech.practiceSteps.map(
+                  (step) => Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '• ',
+                          style: TextStyle(color: Color(0xFF17614F)),
+                        ),
+                        Expanded(
+                          child: Text(
+                            step,
+                            style: const TextStyle(fontSize: 11, height: 1.3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('⚠️ 常见误区防范:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.redAccent)),
+                  child: Text(
+                    '⚠️ 常见误区防范:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: Colors.redAccent,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 4),
-                ...tech.commonPitfalls.map((pitfall) => Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('✕ ', style: TextStyle(color: Colors.redAccent)),
-                          Expanded(child: Text(pitfall, style: const TextStyle(fontSize: 11, height: 1.3))),
-                        ],
-                      ),
-                    )),
+                ...tech.commonPitfalls.map(
+                  (pitfall) => Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '✕ ',
+                          style: TextStyle(color: Colors.redAccent),
+                        ),
+                        Expanded(
+                          child: Text(
+                            pitfall,
+                            style: const TextStyle(fontSize: 11, height: 1.3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ],
@@ -885,7 +1146,7 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [Color(0xFFE74C3C), Color(0xFFC0392B)],
+              colors: [Color(0xFF173F37), Color(0xFF246352)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -896,18 +1157,28 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
             children: [
               Row(
                 children: [
-                  Icon(Icons.medical_services, color: Colors.white, size: 22),
+                  Icon(Icons.hearing, color: Colors.white, size: 22),
                   SizedBox(width: 8),
-                  Text(
-                    '大提琴右手运弓通病门诊',
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                  Expanded(
+                    child: Text(
+                      '运弓问题自查',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ],
               ),
               SizedBox(height: 6),
               Text(
-                '90% 的音色粗糙、断层与发虚，根源都出在运弓习惯上。对照症状，精准对症下药。',
-                style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                '如果音色粗糙、发虚或断断续续，可先对照下列现象，逐项尝试调整。',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
               ),
             ],
           ),
@@ -921,31 +1192,38 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF6C5CE7).withAlpha(15),
+            color: const Color(0xFF17614F).withAlpha(15),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF6C5CE7).withAlpha(60)),
+            border: Border.all(color: const Color(0xFF17614F).withAlpha(60)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Row(
                 children: [
-                  Icon(Icons.music_note, color: Color(0xFF6C5CE7)),
+                  Icon(Icons.music_note, color: Color(0xFF17614F)),
                   SizedBox(width: 8),
-                  Text(
-                    '立即前往琴房实战运用',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF6C5CE7)),
+                  Expanded(
+                    child: Text(
+                      '把动作带入乐曲',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: Color(0xFF17614F),
+                      ),
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
               const Text(
-                '进入实战乐谱练习房，在等音模式或跟练模式中检验你的运弓发音稳定性与换弦平稳度！',
+                '慢速练习，听换弦时声音是否连贯。软件只评估音高，运弓动作请自行检查。',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const SizedBox(height: 12),
               ElevatedButton.icon(
                 onPressed: () {
+                  _stopPreview();
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -956,11 +1234,13 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
                   );
                 },
                 icon: const Icon(Icons.play_circle_filled, size: 18),
-                label: const Text('开始多尔茨霍尔运弓练习曲'),
+                label: const Text('练习《多曹尔练习曲》'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6C5CE7),
+                  backgroundColor: const Color(0xFF17614F),
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
             ],
@@ -976,7 +1256,11 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       elevation: 2,
       child: ExpansionTile(
-        leading: const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 24),
+        leading: const Icon(
+          Icons.warning_amber_rounded,
+          color: Colors.amber,
+          size: 24,
+        ),
         title: Text(
           fault.title,
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
@@ -989,15 +1273,26 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          _buildFaultDetailRow('🚨 临床症状', fault.symptom, Colors.redAccent),
+          _buildFaultDetailRow('常见现象', fault.symptom, const Color(0xff924c1b)),
           const SizedBox(height: 8),
-          _buildFaultDetailRow('🔬 深度病根', fault.rootCause, Colors.orange),
+          _buildFaultDetailRow(
+            '可能原因',
+            fault.rootCause,
+            const Color(0xff924c1b),
+          ),
           const SizedBox(height: 8),
-          _buildFaultDetailRow('🪞 自检手段', fault.diagnosticMethod, Colors.blueGrey),
+          _buildFaultDetailRow('自查方法', fault.diagnosticMethod, Colors.blueGrey),
           const SizedBox(height: 12),
           const Align(
             alignment: Alignment.centerLeft,
-            child: Text('💊 科学纠错处方:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green)),
+            child: Text(
+              '练习建议',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: Color(0xff17614f),
+              ),
+            ),
           ),
           const SizedBox(height: 4),
           ...fault.solutions.map(
@@ -1006,8 +1301,19 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('✓ ', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                  Expanded(child: Text(sol, style: const TextStyle(fontSize: 12, height: 1.35))),
+                  const Text(
+                    '✓ ',
+                    style: TextStyle(
+                      color: Colors.green,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      sol,
+                      style: const TextStyle(fontSize: 12, height: 1.35),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1021,9 +1327,23 @@ class _BowingScreenState extends State<BowingScreen> with SingleTickerProviderSt
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: labelColor)),
+        Text(
+          label,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+            color: labelColor,
+          ),
+        ),
         const SizedBox(height: 2),
-        Text(content, style: const TextStyle(fontSize: 12, height: 1.35, color: Colors.black87)),
+        Text(
+          content,
+          style: const TextStyle(
+            fontSize: 12,
+            height: 1.35,
+            color: Colors.black87,
+          ),
+        ),
       ],
     );
   }

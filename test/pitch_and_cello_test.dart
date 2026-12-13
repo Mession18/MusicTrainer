@@ -160,6 +160,7 @@ void main() {
 
       // Simulate a practice session where 4th finger (G3) was flat
       for (final note in score.allNotes) {
+        note.isEvaluated = true;
         if (note.recommendedFingering?.finger == CelloFinger.fourth) {
           note.evaluationStatus = PitchStatus.flat;
           note.detectedCents = -25.0;
@@ -190,7 +191,7 @@ void main() {
   group('PracticeHistoryManager & Badges Tests', () {
     test('Records history, calculates streak and updates badges', () {
       final manager = PracticeHistoryManager();
-      expect(manager.records.isNotEmpty, true);
+      expect(manager.records, isEmpty);
 
       final initialCount = manager.records.length;
       final initialSec = manager.totalPracticeSeconds;

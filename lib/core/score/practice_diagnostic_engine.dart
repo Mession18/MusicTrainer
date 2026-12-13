@@ -14,8 +14,12 @@ class FingerStat {
 
   FingerStat(this.finger);
 
-  int get accuracy => totalNotes > 0 ? ((inTuneNotes / totalNotes) * 100).round() : 100;
-  double get avgCents => (totalNotes - missedNotes) > 0 ? sumCents / (totalNotes - missedNotes) : 0.0;
+  int get accuracy => totalNotes > missedNotes
+      ? ((inTuneNotes / (totalNotes - missedNotes)) * 100).round()
+      : 0;
+  double get avgCents => (totalNotes - missedNotes) > 0
+      ? sumCents / (totalNotes - missedNotes)
+      : 0.0;
 }
 
 /// Performance statistics for a specific cello string (IV, III, II, I).
@@ -28,7 +32,8 @@ class StringStat {
 
   StringStat(this.string);
 
-  int get accuracy => totalNotes > 0 ? ((inTuneNotes / totalNotes) * 100).round() : 100;
+  int get accuracy =>
+      totalNotes > 0 ? ((inTuneNotes / totalNotes) * 100).round() : 0;
 }
 
 /// Represents a diagnosed technical skill issue or strength with pedagogical prescription.
@@ -38,8 +43,9 @@ class SkillDiagnosticItem {
   final String symptom;
   final String causeAndTip;
   final String recommendedAction;
-  final int? recommendedPositionIndex; // Jump to CelloPositionExercises group index
-  final String? recommendedScoreId;   // Jump to specific score
+  final int?
+  recommendedPositionIndex; // Jump to CelloPositionExercises group index
+  final String? recommendedScoreId; // Jump to specific score
   final bool isWeakness;
 
   const SkillDiagnosticItem({
@@ -76,7 +82,16 @@ class PracticeDiagnosticReport {
   final List<SkillDiagnosticItem> diagnostics;
   final List<String> priorityRecommendations;
 
+  final int? suggestedStartIndex;
+  final int? suggestedEndIndex;
+  final String? focusText;
+  int get recognizedCount => inTuneCount + sharpCount + flatCount;
+  bool get hasEvidence => recognizedCount > 0;
+
   const PracticeDiagnosticReport({
+    this.suggestedStartIndex,
+    this.suggestedEndIndex,
+    this.focusText,
     required this.score,
     required this.totalNotes,
     required this.inTuneCount,
@@ -96,8 +111,8 @@ class PracticeDiagnosticReport {
   });
 }
 
-/// Intelligent diagnostic engine that analyzes note intonation deviations,
-/// finger balance, and string crossing stability to prescribe personalized cello practice.
+/// Each note contributes once, even after a seek or a loop. Pitch accuracy
+/// describes the notes we heard. Coverage also includes skipped or silent notes.
 class PracticeDiagnosticEngine {
   static PracticeDiagnosticReport analyze(
     MusicalScore score, {
@@ -105,214 +120,186 @@ class PracticeDiagnosticEngine {
     required int sharpCount,
     required int flatCount,
     required int missedCount,
+    int startIndex = 0,
+    int? endIndex,
   }) {
-    final total = score.totalNotesCount;
-    final int overallScore = total > 0 ? ((inTuneCount / total) * 100).round() : 0;
+    final notes = score.allNotes;
+    final start = startIndex.clamp(0, notes.length);
+    final end = (endIndex ?? notes.length - 1).clamp(-1, notes.length - 1);
+    final fingers = {for (final f in CelloFinger.values) f: FingerStat(f)};
+    final strings = {for (final s in CelloString.values) s: StringStat(s)};
+    var total = 0, good = 0, high = 0, low = 0;
+    var upperTotal = 0, upperGood = 0;
+    final errors = <int, int>{};
+    int? focus;
 
-    String performanceGrade;
-    if (overallScore >= 90) {
-      performanceGrade = '卓越演奏 (Mastery)';
-    } else if (overallScore >= 80) {
-      performanceGrade = '熟练掌握 (Proficient)';
-    } else if (overallScore >= 65) {
-      performanceGrade = '具备雏形 (Developing)';
-    } else {
-      performanceGrade = '需多慢练 (Needs Practice)';
-    }
-
-    // Initialize stats
-    final Map<CelloFinger, FingerStat> fingerStats = {
-      for (final f in CelloFinger.values) f: FingerStat(f),
-    };
-    final Map<CelloString, StringStat> stringStats = {
-      for (final s in CelloString.values) s: StringStat(s),
-    };
-
-    int highPositionNotes = 0;
-    int highPositionInTune = 0;
-
-    // Traverse all played notes and aggregate metrics
-    for (final note in score.allNotes) {
+    for (var i = start; i <= end; i++) {
+      final note = notes[i];
       if (note.isRest) continue;
+      total++;
+      final status = note.evaluationStatus;
+      if (status == null) continue;
       final fingering = note.recommendedFingering;
-      if (fingering == null) continue;
-
-      final fStat = fingerStats[fingering.finger]!;
-      final sStat = stringStats[fingering.string]!;
-
-      fStat.totalNotes++;
-      sStat.totalNotes++;
-
-      if (fingering.position == CelloPosition.fourth || fingering.position == CelloPosition.thumb) {
-        highPositionNotes++;
+      final f = fingers[fingering?.finger];
+      final s = strings[fingering?.string];
+      f?.totalNotes++;
+      s?.totalNotes++;
+      f?.sumCents += note.detectedCents ?? 0;
+      if (fingering?.position == CelloPosition.fourth) {
+        upperTotal++;
+        if (status == PitchStatus.inTune) upperGood++;
       }
+      switch (status) {
+        case PitchStatus.inTune:
+          good++;
+          f?.inTuneNotes++;
+          s?.inTuneNotes++;
+        case PitchStatus.sharp:
+          high++;
+          f?.sharpNotes++;
+          s?.sharpNotes++;
+        case PitchStatus.flat:
+          low++;
+          f?.flatNotes++;
+          s?.flatNotes++;
+      }
+      if (status != PitchStatus.inTune) {
+        errors.update(note.measureNumber, (v) => v + 1, ifAbsent: () => 1);
+      }
+    }
 
-      if (note.evaluationStatus == PitchStatus.inTune) {
-        fStat.inTuneNotes++;
-        sStat.inTuneNotes++;
-        if (fingering.position == CelloPosition.fourth || fingering.position == CelloPosition.thumb) {
-          highPositionInTune++;
+    // Allow clients with only aggregate statistics. Never mix their cumulative
+    // counters with the latest note evaluations, or with a partial selection.
+    if (good + high + low == 0 &&
+        start == 0 &&
+        end == notes.length - 1 &&
+        !notes.any((n) => n.isEvaluated)) {
+      final limit = total - missedCount.clamp(0, total);
+      good = inTuneCount.clamp(0, limit);
+      high = sharpCount.clamp(0, limit - good);
+      low = flatCount.clamp(0, limit - good - high);
+    }
+    final heard = good + high + low;
+    final accuracy = heard == 0 ? 0 : (100 * good / heard).round();
+    final coverage = total == 0 ? 0 : (100 * heard / total).round();
+    final grade = switch (heard) {
+      0 => '未识别到有效琴声',
+      _ when heard < total => '只统计已识别的音符',
+      _ when accuracy >= 90 => '音准稳定',
+      _ when accuracy >= 70 => '继续巩固',
+      _ => '建议放慢速度',
+    };
+
+    int? a, b;
+    String? focusText;
+    if (errors.isNotEmpty) {
+      final measure = errors.entries
+          .reduce((x, y) => x.value >= y.value ? x : y)
+          .key;
+      for (var i = start; i <= end; i++) {
+        final n = notes[i];
+        if (n.measureNumber != measure) continue;
+        a ??= i;
+        b = i;
+        if (n.isRest ||
+            n.evaluationStatus == null ||
+            n.evaluationStatus == PitchStatus.inTune) {
+          continue;
         }
-      } else if (note.evaluationStatus == PitchStatus.sharp) {
-        fStat.sharpNotes++;
-        sStat.sharpNotes++;
-        fStat.sumCents += (note.detectedCents ?? 20.0);
-      } else if (note.evaluationStatus == PitchStatus.flat) {
-        fStat.flatNotes++;
-        sStat.flatNotes++;
-        fStat.sumCents += (note.detectedCents ?? -20.0);
-      } else {
-        fStat.missedNotes++;
+        if (focus == null ||
+            (n.detectedCents?.abs() ?? 0) >
+                (notes[focus].detectedCents?.abs() ?? 0)) {
+          focus = i;
+        }
+      }
+      if (focus != null) {
+        final n = notes[focus];
+        final cents = n.detectedCents;
+        final direction = n.evaluationStatus == PitchStatus.sharp ? '偏高' : '偏低';
+        final amount = cents != null && cents.isFinite && cents.abs() >= 1
+            ? ' ${cents.abs().round()} 音分'
+            : '';
+        focusText = '第 $measure 小节 · ${n.displayName} $direction$amount';
       }
     }
-
-    // Calculate sub-scores
-    final int intonationScore = overallScore;
-    final int completionScore = total > 0 ? (((total - missedCount) / total) * 100).round() : 100;
-
-    // Finger balance score: min accuracy among used fingers
-    final activeFingers = fingerStats.values.where((f) => f.totalNotes > 0).toList();
-    final double avgFingerAcc = activeFingers.isNotEmpty
-        ? activeFingers.map((f) => f.accuracy).reduce((a, b) => a + b) / activeFingers.length
-        : 100.0;
-    final int fingerBalanceScore = avgFingerAcc.round().clamp(0, 100);
-
-    // String balance score
-    final activeStrings = stringStats.values.where((s) => s.totalNotes > 0).toList();
-    final double avgStringAcc = activeStrings.isNotEmpty
-        ? activeStrings.map((s) => s.accuracy).reduce((a, b) => a + b) / activeStrings.length
-        : 100.0;
-    final int stringControlScore = avgStringAcc.round().clamp(0, 100);
-
-    // Diagnostics generation
-    final List<SkillDiagnosticItem> diagnostics = [];
-    final List<String> priorityRecommendations = [];
-
-    // Rule 1: 4th finger (小指) analysis
-    final f4 = fingerStats[CelloFinger.fourth]!;
-    if (f4.totalNotes >= 2) {
-      if (f4.accuracy < 75) {
-        final bool mostlyFlat = f4.flatNotes >= f4.sharpNotes;
-        diagnostics.add(SkillDiagnosticItem(
-          skillTitle: '小指 (4指) 按弦支撑与发力',
-          statusLevel: '需重点突破',
-          symptom: '4指音准达标率仅 ${f4.accuracy}%，大多呈现${mostlyFlat ? "音高偏低" : "偏高不稳定"}。',
-          causeAndTip: mostlyFlat
-              ? '大提琴小指力量天然较弱，容易出现第二指关节塌陷，手指未垂直站立导致有效弦长偏长、音高偏低。练习时左手腕可微向高音侧倾斜，利用手臂自然重量辅助小指垂直站立。'
-              : '4指按弦手型过于紧绷扩张过度。注意保持手掌弧形手架，以2指/3指为中心自然延展。',
-          recommendedAction: '前往【把位专项：第 1 把位基石训练】重点慢练 4指 G3 音准，并与 G空弦泛音核对。',
-          recommendedPositionIndex: 1, // 1st position drill
+    final diagnostics = <SkillDiagnosticItem>[];
+    for (final finger in [CelloFinger.fourth, CelloFinger.first]) {
+      final stat = fingers[finger]!;
+      if (stat.totalNotes < 2 || stat.accuracy >= 75) continue;
+      final isFourth = finger == CelloFinger.fourth;
+      diagnostics.add(
+        SkillDiagnosticItem(
+          skillTitle: '${finger.label} 音准',
+          statusLevel: '建议慢练',
+          symptom:
+              '按谱面推荐指法，${stat.totalNotes} 个音中有 ${stat.sharpNotes} 个偏高、${stat.flatNotes} 个偏低。',
+          causeAndTip: '先听参考音，再慢速落指，注意相邻音之间的距离。',
+          recommendedAction: isFourth ? '第 1 把位练习' : '半把位练习',
+          recommendedPositionIndex: isFourth ? 1 : 0,
           isWeakness: true,
-        ));
-        priorityRecommendations.add('每日练习小指(4指)垂直落弦手架，防止小指关节塌陷偏低。');
-      } else {
-        diagnostics.add(SkillDiagnosticItem(
-          skillTitle: '小指 (4指) 支撑独立性',
-          statusLevel: '优秀',
-          symptom: '4指准确率达 ${f4.accuracy}%，音准表现优异稳定！',
-          causeAndTip: '左手手架基准稳定，小指垂直触弦扎实，继续保持良好的手腕平衡。',
-          recommendedAction: '可进一步挑战高把位或扩张手型。',
-          isWeakness: false,
-        ));
-      }
+        ),
+      );
     }
-
-    // Rule 2: 1st finger (食指) and thumb relaxation analysis
-    final f1 = fingerStats[CelloFinger.first]!;
-    if (f1.totalNotes >= 3) {
-      if (f1.accuracy < 75) {
-        final bool mostlySharp = f1.sharpNotes >= f1.flatNotes;
-        diagnostics.add(SkillDiagnosticItem(
-          skillTitle: '1指 (食指) 定位与虎口放松',
-          statusLevel: '需针对强化',
-          symptom: '1指音准达标率为 ${f1.accuracy}%，常有${mostlySharp ? "偏高紧张" : "位置不准"}。',
-          causeAndTip: mostlySharp
-              ? '左手虎口死抠琴颈或大拇指掐琴过紧，导致1指未能从容回退到大二度标准位。练习时务必检查大拇指是否中空放松，自然平贴在琴颈背面。'
-              : '1指距琴枕距离不固定，建议以空弦为基准反复摸索大二度琴距。',
-          recommendedAction: '前往【把位专项：半把位与第1把位】重塑虎口通透感与1指手感。',
-          recommendedPositionIndex: 0,
+    if (upperTotal >= 4 && upperGood * 4 < upperTotal * 3) {
+      diagnostics.add(
+        SkillDiagnosticItem(
+          skillTitle: '第 4 把位音准',
+          statusLevel: '建议慢练',
+          symptom: '推荐第 4 把位的 $upperTotal 个音中，有 $upperGood 个音准达标。',
+          causeAndTip: '从相邻的低把位开始，慢速换把后核对目标音。',
+          recommendedAction: '第 4 把位练习',
+          recommendedPositionIndex: 4,
           isWeakness: true,
-        ));
-        priorityRecommendations.add('放松左手虎口，杜绝大拇指死抠琴颈，确保1指退位到位。');
-      }
+        ),
+      );
     }
-
-    // Rule 3: High position / 4th position stability
-    if (highPositionNotes >= 4) {
-      final int highAcc = ((highPositionInTune / highPositionNotes) * 100).round();
-      if (highAcc < 75) {
-        diagnostics.add(SkillDiagnosticItem(
-          skillTitle: '第 4 把位 / 高把位锚定',
-          statusLevel: '需中枢突破',
-          symptom: '高把位音准准确率为 $highAcc%，换把到位率有待提高。',
-          causeAndTip: '大拇指未顺势卡入琴颈与琴身弧形结合凹槽，手掌未能微抱琴身形成天然物理锚点。切忌用手指主动去够高音，必须由左大臂带动手腕向前平滑推送。',
-          recommendedAction: '前往【把位专项：第 4 把位黄金标杆】与【1→4 换把专项】训练同指平滑滑移。',
-          recommendedPositionIndex: 4, // 4th position
+    for (final string in [CelloString.stringI, CelloString.stringIV]) {
+      final stat = strings[string]!;
+      if (stat.totalNotes < 4 || stat.accuracy >= 70) continue;
+      final isA = string == CelloString.stringI;
+      diagnostics.add(
+        SkillDiagnosticItem(
+          skillTitle: '${string.name} 音准',
+          statusLevel: '建议慢练',
+          symptom: '按谱面推荐用弦，${stat.totalNotes} 个音中有 ${stat.inTuneNotes} 个音准达标。',
+          causeAndTip: '先核对空弦，再分小节练习，留意换弦后的第一个音。',
+          recommendedAction: isA ? '练习《天鹅》' : '练习《多曹尔练习曲 No. 1》',
+          recommendedScoreId: isA ? 'the_swan_theme' : 'dotzauer_etude_1',
           isWeakness: true,
-        ));
-        priorityRecommendations.add('攻克第4把位：大拇指紧扣琴颈接缝拐角，大臂引导同指滑移。');
-      }
+        ),
+      );
     }
-
-    // Rule 4: String crossings (A string vs C/G string)
-    final aString = stringStats[CelloString.stringI]!;
-    final cString = stringStats[CelloString.stringIV]!;
-    if (aString.totalNotes >= 4 && aString.accuracy < 70) {
-      diagnostics.add(SkillDiagnosticItem(
-        skillTitle: 'A弦高音区音色与音准控制',
-        statusLevel: '需留意',
-        symptom: 'I弦 (A弦) 准确率为 ${aString.accuracy}%，容易偏高发尖。',
-        causeAndTip: '拉奏A弦时右肘不要过分抬高，保持下沉自然重力；左手按弦不可因音高升高而过度用力死按。',
-        recommendedAction: '练习《天鹅》慢速抒情旋律，培养松弛悠长的高音歌唱感。',
-        recommendedScoreId: 'the_swan_theme',
-        isWeakness: true,
-      ));
-      priorityRecommendations.add('A弦歌唱时右肘自然下沉，避免压琴，体会声音共振。');
-    }
-
-    if (cString.totalNotes >= 4 && cString.accuracy < 70) {
-      diagnostics.add(SkillDiagnosticItem(
-        skillTitle: 'C弦低音区触弦发音深度',
-        statusLevel: '需强化',
-        symptom: 'IV弦 (C弦) 准确率为 ${cString.accuracy}%，发音迟滞或音高偏低。',
-        causeAndTip: 'C弦弦径最粗，左手指尖肉垫必须深沉按透指板，右弓发音点靠近指板，运弓行程要给足琴弦振动起振时间。',
-        recommendedAction: '练习《多曹尔练习曲 No. 1》跨越四弦分解和弦。',
-        recommendedScoreId: 'dotzauer_etude_1',
-        isWeakness: true,
-      ));
-      priorityRecommendations.add('低音C弦练习：以饱满肉垫按透指板，给足粗弦起振时间。');
-    }
-
-    // If performance is already great and no weaknesses triggered
-    if (diagnostics.where((d) => d.isWeakness).isEmpty) {
-      diagnostics.add(const SkillDiagnosticItem(
-        skillTitle: '全维度基本功扎实稳定',
-        statusLevel: '卓越',
-        symptom: '各琴弦与手指准确度高度平衡，音色清澈统一！',
-        causeAndTip: '运弓与左手按弦手架配合默契，音准与节奏控制力上佳。',
-        recommendedAction: '建议进入下一阶段曲目，或提速 5-10 BPM 挑战节奏跟练。',
-        isWeakness: false,
-      ));
-      priorityRecommendations.add('基础极其扎实！建议进入下一难度乐谱或提高练习BPM。');
-    }
-
+    int mean(Iterable<int> values) => values.isEmpty
+        ? 0
+        : (values.reduce((a, b) => a + b) / values.length).round();
     return PracticeDiagnosticReport(
       score: score,
       totalNotes: total,
-      inTuneCount: inTuneCount,
-      sharpCount: sharpCount,
-      flatCount: flatCount,
-      missedCount: missedCount,
-      overallScore: overallScore,
-      performanceGrade: performanceGrade,
-      intonationScore: intonationScore,
-      fingerBalanceScore: fingerBalanceScore,
-      stringControlScore: stringControlScore,
-      completionScore: completionScore,
-      fingerStats: fingerStats,
-      stringStats: stringStats,
+      inTuneCount: good,
+      sharpCount: high,
+      flatCount: low,
+      missedCount: total - heard,
+      overallScore: accuracy,
+      intonationScore: accuracy,
+      completionScore: coverage,
+      performanceGrade: grade,
+      fingerBalanceScore: mean(
+        fingers.values
+            .where((s) => s.totalNotes > 0 && s.finger != CelloFinger.open)
+            .map((s) => s.accuracy),
+      ),
+      stringControlScore: mean(
+        strings.values.where((s) => s.totalNotes > 0).map((s) => s.accuracy),
+      ),
+      fingerStats: fingers,
+      stringStats: strings,
       diagnostics: diagnostics,
-      priorityRecommendations: priorityRecommendations,
+      priorityRecommendations: diagnostics
+          .map((d) => d.recommendedAction)
+          .toList(),
+      suggestedStartIndex: a,
+      suggestedEndIndex: b,
+      focusText: focusText,
     );
   }
 }

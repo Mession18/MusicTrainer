@@ -1,4 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'musescore_parser.dart';
+import 'sample_scores.dart';
+import 'score_model.dart';
 
 /// Single practice session record
 class PracticeRecord {
@@ -10,6 +18,9 @@ class PracticeRecord {
   final int totalNotes;
   final int inTuneNotes;
   final int accuracy;
+  final bool waitForPitch;
+  final int recognizedNotes;
+  bool get complete => totalNotes > 0 && recognizedNotes == totalNotes;
   final String stageLevel;
   final String? primaryWeakness;
 
@@ -22,35 +33,41 @@ class PracticeRecord {
     required this.totalNotes,
     required this.inTuneNotes,
     required this.accuracy,
+    this.waitForPitch = false,
     required this.stageLevel,
     this.primaryWeakness,
-  });
+    int? recognizedNotes,
+  }) : recognizedNotes = recognizedNotes ?? totalNotes;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'scoreId': scoreId,
-        'scoreTitle': scoreTitle,
-        'timestamp': timestamp.toIso8601String(),
-        'durationSeconds': durationSeconds,
-        'totalNotes': totalNotes,
-        'inTuneNotes': inTuneNotes,
-        'accuracy': accuracy,
-        'stageLevel': stageLevel,
-        'primaryWeakness': primaryWeakness,
-      };
+    'id': id,
+    'scoreId': scoreId,
+    'scoreTitle': scoreTitle,
+    'timestamp': timestamp.toIso8601String(),
+    'durationSeconds': durationSeconds,
+    'totalNotes': totalNotes,
+    'recognizedNotes': recognizedNotes,
+    'inTuneNotes': inTuneNotes,
+    'accuracy': accuracy,
+    'waitForPitch': waitForPitch,
+    'stageLevel': stageLevel,
+    'primaryWeakness': primaryWeakness,
+  };
 
   factory PracticeRecord.fromJson(Map<String, dynamic> json) => PracticeRecord(
-        id: json['id'] as String,
-        scoreId: json['scoreId'] as String,
-        scoreTitle: json['scoreTitle'] as String,
-        timestamp: DateTime.parse(json['timestamp'] as String),
-        durationSeconds: json['durationSeconds'] as int,
-        totalNotes: json['totalNotes'] as int,
-        inTuneNotes: json['inTuneNotes'] as int,
-        accuracy: json['accuracy'] as int,
-        stageLevel: json['stageLevel'] as String? ?? '初级进阶',
-        primaryWeakness: json['primaryWeakness'] as String?,
-      );
+    id: json['id'] as String,
+    scoreId: json['scoreId'] as String,
+    scoreTitle: json['scoreTitle'] as String,
+    timestamp: DateTime.parse(json['timestamp'] as String),
+    durationSeconds: json['durationSeconds'] as int,
+    totalNotes: json['totalNotes'] as int,
+    recognizedNotes: json['recognizedNotes'] as int?,
+    inTuneNotes: json['inTuneNotes'] as int,
+    accuracy: json['accuracy'] as int,
+    waitForPitch: json['waitForPitch'] as bool? ?? false,
+    stageLevel: json['stageLevel'] as String? ?? '初级进阶',
+    primaryWeakness: json['primaryWeakness'] as String?,
+  );
 }
 
 /// Achievement Badge Model
@@ -74,88 +91,190 @@ class CelloBadge {
 
 /// Central manager for recording practice history, computing streaks, and unlocking badges.
 class PracticeHistoryManager {
-  static final PracticeHistoryManager _instance = PracticeHistoryManager._internal();
+  static final PracticeHistoryManager _instance =
+      PracticeHistoryManager._internal();
   factory PracticeHistoryManager() => _instance;
-  PracticeHistoryManager._internal() {
-    _initDemoHistory();
+  PracticeHistoryManager._internal();
+
+  @visibleForTesting
+  PracticeHistoryManager.inDirectory(this._directory);
+
+  Directory? _directory;
+  Future<void>? _loading;
+  Future<void> _saving = Future.value();
+  final List<PracticeRecord> _records = [];
+  final Map<String, MusicalScore> _imports = {};
+  final ValueNotifier<int> changeNotifier = ValueNotifier<int>(0);
+  String? storageWarning;
+  List<PracticeRecord> get records => List.unmodifiable(_records);
+  List<MusicalScore> get importedScores => List.unmodifiable(_imports.values);
+  Future<void> get pendingWrites => _saving;
+
+  MusicalScore? findScore(String id) =>
+      _imports[id] ??
+      SampleScores.allCurriculumScores.where((s) => s.id == id).firstOrNull;
+
+  Future<void> initialize() => _loading ??= _load();
+
+  File _file(String name) => File('${_directory!.path}/$name');
+
+  Future<void> _load() async {
+    if (kIsWeb) {
+      storageWarning = '网页版仅在本次打开期间保留练习和乐谱。';
+      return;
+    }
+    try {
+      _directory ??= Directory(
+        '${(await getApplicationSupportDirectory()).path}/practice-v1',
+      );
+      await _directory!.create(recursive: true);
+      final history = _file('history.json');
+      if (await history.exists()) {
+        try {
+          final items = jsonDecode(await history.readAsString()) as List;
+          for (final item in items) {
+            final record = PracticeRecord.fromJson(
+              item as Map<String, dynamic>,
+            );
+            _records.add(record);
+          }
+        } on Object {
+          // Preserve the original before allowing a new history to be written.
+          await history.rename(
+            _file('history-${DateTime.now().microsecondsSinceEpoch}.bak').path,
+          );
+          storageWarning = '部分历史记录无法读取，原始档案已在本地备份。';
+        }
+      }
+      await for (final entry in _directory!.list(followLinks: false)) {
+        if (entry is! File || !entry.path.endsWith('.score')) continue;
+        try {
+          final data =
+              jsonDecode(await entry.readAsString()) as Map<String, dynamic>;
+          final bytes = base64Decode(data['content'] as String);
+          final id = _importId(bytes);
+          if (!entry.path.endsWith('$id.score')) throw const FormatException();
+          final parsed = await MuseScoreParser.parseFromBytes(
+            bytes,
+            data['name'] as String,
+          );
+          if (parsed == null || parsed.totalNotesCount == 0) {
+            throw const FormatException();
+          }
+          _imports[id] = _withId(parsed, id);
+        } on Object {
+          storageWarning = '部分乐谱无法读取，请重新导入原文件。';
+        }
+      }
+    } on Object {
+      _directory = null;
+      storageWarning = '本地存储不可用，本次新增的练习和乐谱仅临时保留。';
+    }
+    changeNotifier.value++;
   }
 
-  final List<PracticeRecord> _records = [];
-  List<PracticeRecord> get records => List.unmodifiable(_records);
+  // Use content identity to reconnect the same piece across reimports and restarts.
+  String _importId(Uint8List bytes) => 'import_${sha256.convert(bytes)}';
 
-  final ValueNotifier<int> changeNotifier = ValueNotifier<int>(0);
+  MusicalScore _withId(MusicalScore s, String id) => MusicalScore(
+    id: id,
+    title: s.title,
+    composer: s.composer,
+    keySignature: s.keySignature,
+    tempoBpm: s.tempoBpm,
+    stageLevel: '我的导入',
+    difficultyStars: s.difficultyStars,
+    tags: s.tags,
+    teachingFocus: s.teachingFocus,
+    measures: s.measures,
+  );
 
-  void _initDemoHistory() {
-    // Provide realistic initial data so history view is immediately inspiring
-    final now = DateTime.now();
-    _records.addAll([
-      PracticeRecord(
-        id: 'rec_1',
-        scoreId: 'c_major_scale_2oct',
-        scoreTitle: 'C 大调两八度基础音阶',
-        timestamp: now.subtract(const Duration(days: 2, hours: 3)),
-        durationSeconds: 320,
-        totalNotes: 28,
-        inTuneNotes: 24,
-        accuracy: 86,
-        stageLevel: '入门启蒙',
-        primaryWeakness: '小指(4指)偏低',
-      ),
-      PracticeRecord(
-        id: 'rec_2',
-        scoreId: 'twinkle_little_star',
-        scoreTitle: '小星星变奏主题 (大提琴入门)',
-        timestamp: now.subtract(const Duration(days: 1, hours: 2)),
-        durationSeconds: 260,
-        totalNotes: 42,
-        inTuneNotes: 38,
-        accuracy: 90,
-        stageLevel: '入门启蒙',
-      ),
-      PracticeRecord(
-        id: 'rec_3',
-        scoreId: 'dotzauer_etude_1',
-        scoreTitle: '多曹尔：练习曲 No. 1 (Op. 120)',
-        timestamp: now.subtract(const Duration(hours: 4)),
-        durationSeconds: 410,
-        totalNotes: 16,
-        inTuneNotes: 13,
-        accuracy: 81,
-        stageLevel: '初级进阶',
-        primaryWeakness: '换弦大臂迟滞',
-      ),
-    ]);
+  Future<MusicalScore> importScore(Uint8List bytes, String name) async {
+    await initialize();
+    final id = _importId(bytes);
+    final existing = _imports[id];
+    if (existing != null) return existing;
+    var error = '没有可练习的音符，请检查乐谱内容。';
+    final parsed = await MuseScoreParser.parseFromBytes(
+      bytes,
+      name,
+      onError: (message) => error = message,
+    );
+    if (parsed == null || parsed.totalNotesCount == 0) {
+      throw FormatException(error);
+    }
+    final score = _withId(parsed, id);
+    if (_directory != null) {
+      await _write('$id.score', {'name': name, 'content': base64Encode(bytes)});
+    }
+    _imports[id] = score;
+    changeNotifier.value++;
+    return score;
+  }
+
+  Future<void> _write(String name, Object data) async {
+    final temp = _file('$name.part');
+    await temp.writeAsString(jsonEncode(data), flush: true);
+    await temp.rename(_file(name).path);
   }
 
   void addRecord(PracticeRecord record) {
+    if (record.recognizedNotes <= 0 ||
+        record.recognizedNotes > record.totalNotes ||
+        record.inTuneNotes < 0 ||
+        record.inTuneNotes > record.recognizedNotes ||
+        record.durationSeconds < 0 ||
+        record.accuracy < 0 ||
+        record.accuracy > 100) {
+      return;
+    }
     _records.insert(0, record);
     changeNotifier.value++;
+    if (_directory == null) return;
+    _saving = _saving.then((_) async {
+      try {
+        await _write('history.json', _records);
+      } on Object {
+        storageWarning = '写入练习记录失败，请检查可用存储空间。';
+        changeNotifier.value++;
+      }
+    });
   }
 
   int get totalPracticeSeconds =>
       _records.fold(0, (acc, r) => acc + r.durationSeconds);
-
   int get totalNotesPracticed =>
-      _records.fold(0, (acc, r) => acc + r.totalNotes);
-
+      _records.fold(0, (acc, r) => acc + r.recognizedNotes);
+  // In step-by-step mode a note advances only after it is in tune.
+  // Counting these passes as timed attempts would inflate the average.
+  Iterable<PracticeRecord> get _timed => _records.where((r) => !r.waitForPitch);
+  bool get hasTimedPractice => _timed.isNotEmpty;
   int get averageAccuracy {
-    if (_records.isEmpty) return 0;
-    final sum = _records.fold(0, (acc, r) => acc + r.accuracy);
-    return (sum / _records.length).round();
+    final heard = _timed.fold<int>(0, (acc, r) => acc + r.recognizedNotes);
+    if (heard == 0) return 0;
+    final good = _timed.fold<int>(0, (acc, r) => acc + r.inTuneNotes);
+    return (100 * good / heard).round();
   }
 
   int get currentStreakDays {
     if (_records.isEmpty) return 0;
     // Compute consecutive days practiced
-    final days = _records
-        .map((r) => DateTime(r.timestamp.year, r.timestamp.month, r.timestamp.day))
-        .toSet()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
+    final days =
+        _records
+            .map(
+              (r) => DateTime.utc(
+                r.timestamp.year,
+                r.timestamp.month,
+                r.timestamp.day,
+              ),
+            )
+            .toSet()
+            .toList()
+          ..sort((a, b) => b.compareTo(a));
 
     if (days.isEmpty) return 0;
     final today = DateTime.now();
-    final todayDate = DateTime(today.year, today.month, today.day);
+    final todayDate = DateTime.utc(today.year, today.month, today.day);
 
     if (days.first.difference(todayDate).inDays.abs() > 1) {
       return 0; // Streak broken
@@ -175,49 +294,54 @@ class PracticeHistoryManager {
   List<CelloBadge> get allBadges {
     final totalSec = totalPracticeSeconds;
     final avgAcc = averageAccuracy;
-    final hasBach = _records.any((r) => r.scoreId.contains('bach'));
-    final hasMastery = _records.any((r) => r.accuracy >= 90);
+    final hasBach = _records.any(
+      (r) =>
+          r.complete &&
+          (r.scoreId.startsWith('bach_suite1_') ||
+              r.scoreId.startsWith('bach_suite_1_')),
+    );
+    final hasMastery = _timed.any((r) => r.complete && r.accuracy >= 90);
 
     return [
       CelloBadge(
         id: 'badge_first_note',
         title: '提琴初啼',
-        description: '完成首次智能乐谱跟练',
+        description: '完成一次乐谱跟练',
         iconEmoji: '🎻',
         isUnlocked: _records.isNotEmpty,
       ),
       CelloBadge(
         id: 'badge_mastery_90',
         title: '百步穿杨',
-        description: '单曲音准准确率达到 90% 以上',
+        description: '全段识别且音准达 90%',
         iconEmoji: '🎯',
         isUnlocked: hasMastery,
       ),
       CelloBadge(
         id: 'badge_streak_3',
         title: '持之以恒',
-        description: '连续练习达到 2 天以上',
+        description: '连续练习 2 天',
         iconEmoji: '🔥',
         isUnlocked: currentStreakDays >= 2,
       ),
       CelloBadge(
         id: 'badge_bach_challenger',
         title: '巴赫探索者',
-        description: '挑战并完成巴赫无伴奏组曲曲目',
+        description: '练完巴赫无伴奏组曲选段',
         iconEmoji: '👑',
         isUnlocked: hasBach,
       ),
       CelloBadge(
         id: 'badge_time_15min',
         title: '沉浸琴房',
-        description: '累计练琴时长超过 15 分钟',
+        description: '累计练琴达到 15 分钟',
         iconEmoji: '⏳',
         isUnlocked: totalSec >= 900,
       ),
       CelloBadge(
         id: 'badge_solid_ear',
         title: '黄金音感',
-        description: '历史综合平均音准达到 80% 以上',
+        description: '累计音准达 80%',
         iconEmoji: '✨',
         isUnlocked: avgAcc >= 80,
       ),

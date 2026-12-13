@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import '../core/score/cello_curriculum.dart';
+import '../core/score/practice_bookmark.dart';
+import '../core/score/practice_history_manager.dart';
 import '../core/score/sample_scores.dart';
+import 'bowing_screen.dart';
 import 'curriculum_screen.dart';
 import 'history_screen.dart';
 import 'position_screen.dart';
@@ -8,484 +10,314 @@ import 'practice_screen.dart';
 import 'score_library_view.dart';
 import 'tuner_view.dart';
 import 'warmup_screen.dart';
-import 'bowing_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
-
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _currentIndex = 0;
-
-  final List<Widget> _tabs = [
-    const ScorePracticeTab(),
-    const PositionScreen(),
-    const CelloTunerView(),
-    const ScoreLibraryView(),
-    const PracticeHistoryScreen(),
-  ];
-
+  int index = 0;
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: _tabs,
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.music_note_outlined),
-            selectedIcon: Icon(Icons.music_note),
-            label: '乐谱练琴',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.touch_app_outlined),
-            selectedIcon: Icon(Icons.touch_app),
-            label: '把位专项',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune),
-            label: '精准调音',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music),
-            label: '曲谱库',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_graph_outlined),
-            selectedIcon: Icon(Icons.auto_graph),
-            label: '成长档案',
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Scaffold(
+    body: switch (index) {
+      1 => const CurriculumScreen(),
+      2 => const _Tools(),
+      3 => const ScoreLibraryView(),
+      4 => const PracticeHistoryScreen(),
+      _ => _Today(onTab: (i) => setState(() => index = i)),
+    },
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: index,
+      onDestinationSelected: (i) => setState(() => index = i),
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home),
+          label: '今日',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.menu_book_outlined),
+          label: '课程',
+        ),
+        NavigationDestination(icon: Icon(Icons.tune), label: '工具'),
+        NavigationDestination(
+          icon: Icon(Icons.library_music_outlined),
+          label: '曲谱',
+        ),
+        NavigationDestination(icon: Icon(Icons.insights), label: '成长'),
+      ],
+    ),
+  );
 }
 
-class ScorePracticeTab extends StatefulWidget {
-  const ScorePracticeTab({super.key});
+void _open(BuildContext context, Widget page) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
 
-  @override
-  State<ScorePracticeTab> createState() => _ScorePracticeTabState();
-}
-
-class _ScorePracticeTabState extends State<ScorePracticeTab> {
-  String _selectedStage = '全部曲目';
-
-  Color _getStageColor(String stageLevel) {
-    if (stageLevel.contains('入门')) return const Color(0xFF2ECC71); // 绿
-    if (stageLevel.contains('初级')) return const Color(0xFF3498DB); // 蓝
-    if (stageLevel.contains('拓展')) return const Color(0xFF00CEC9); // 青
-    if (stageLevel.contains('中级') || stageLevel.contains('跨越')) return const Color(0xFFE67E22); // 橙
-    if (stageLevel.contains('换把') || stageLevel.contains('穿梭')) return const Color(0xFF9B59B6); // 紫
-    if (stageLevel.contains('大师') || stageLevel.contains('名作')) return const Color(0xFFE74C3C); // 红
-    return const Color(0xFF6C5CE7);
-  }
-
+class _Today extends StatelessWidget {
+  final ValueChanged<int> onTab;
+  const _Today({required this.onTab});
   @override
   Widget build(BuildContext context) {
-    final allScores = SampleScores.allCurriculumScores;
-    final filteredScores = _selectedStage == '全部曲目'
-        ? allScores
-        : allScores.where((s) => s.stageLevel.contains(_selectedStage)).toList();
-
+    final history = PracticeHistoryManager();
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
-          children: [
-            Text('🎻 大提琴智能练琴房', style: TextStyle(fontWeight: FontWeight.bold)),
-          ],
-        ),
+        title: const Text('今日练琴'),
         actions: [
           TextButton.icon(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const CurriculumScreen()),
-              );
-            },
-            icon: const Icon(Icons.school, size: 18),
-            label: const Text('教学大纲'),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF6C5CE7),
-              textStyle: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+            onPressed: () => _open(context, const CelloTunerView()),
+            icon: const Icon(Icons.graphic_eq),
+            label: const Text('调音'),
           ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 1. Hero Practice & Curriculum Entry Banner
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF2C3E50), Color(0xFF4CA1AF)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withAlpha(50),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Row(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 700),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              history.changeNotifier,
+              PracticeBookmark.current,
+            ]),
+            builder: (context, _) {
+              final bookmark = PracticeBookmark.current.value;
+              final lastId =
+                  bookmark?.scoreId ?? history.records.firstOrNull?.scoreId;
+              final recent = lastId == null ? null : history.findScore(lastId);
+              final score = recent ?? SampleScores.openStringsWarmup;
+              final index = recent == null
+                  ? 0
+                  : (bookmark?.index ?? 0).clamp(0, score.allNotes.length - 1);
+              final bpm = recent == null
+                  ? score.tempoBpm
+                  : (bookmark?.tempo ?? score.tempoBpm);
+              final today = history.records
+                  .where(
+                    (r) => DateUtils.isSameDay(r.timestamp, DateTime.now()),
+                  )
+                  .fold<int>(0, (s, r) => s + r.durationSeconds);
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xff173f37),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.mic, color: Colors.greenAccent, size: 20),
-                        SizedBox(width: 6),
-                        Text(
-                          '实时音准对比 · 伴音跟练就绪',
-                          style: TextStyle(color: Colors.greenAccent, fontSize: 13, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withAlpha(35),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text('6大阶梯体系 · 24步进阶', style: TextStyle(color: Colors.white, fontSize: 11)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  '成体系大提琴教学方案',
-                  style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '融合铃木、多尔茨霍尔、李、费埃尔、克伦格尔、杜波特、波佩尔与巴赫无伴奏组曲，每步直通精选曲目。',
-                  style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const CurriculumScreen()),
-                        );
-                      },
-                      icon: const Icon(Icons.menu_book, color: Color(0xFF2C3E50), size: 18),
-                      label: const Text('查看体系化教学大纲'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF2C3E50),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // 2. Daily 5-Min Warm-Up Routine Card
-          Container(
-            margin: const EdgeInsets.only(top: 14),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFFE67E22), Color(0xFFF39C12)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFE67E22).withAlpha(40),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(40),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.fitness_center, color: Colors.white, size: 24),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '每日 5 分钟科学热身',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        '长弓空弦慢练 · 1把位指架激活 · 换把滑移',
-                        style: TextStyle(color: Colors.white70, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const WarmupScreen()),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFFD35400),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-                  child: const Text('开始热身', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                ),
-              ],
-            ),
-          ),
-
-          // 2.5. Cello Bowing Masterclass Workshop Card
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF6C5CE7), Color(0xFF8E44AD)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF6C5CE7).withAlpha(40),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(40),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.auto_stories, color: Colors.white, size: 24),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            '大提琴右手运弓工坊',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                          SizedBox(width: 6),
-                          Text('✨灵魂发音', style: TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        '物理三要素 · 5大接触点 · 弓段力学 · 八大经典弓法',
-                        style: TextStyle(color: Colors.white70, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const BowingScreen()),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF6C5CE7),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-                  child: const Text('运弓工坊', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // 3. Stage Filter Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: CelloCurriculumManager.stageFilters.map((stage) {
-                final isSelected = _selectedStage == stage;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(stage),
-                    selected: isSelected,
-                    onSelected: (_) => setState(() => _selectedStage = stage),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 3. Section Title & Count
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '$_selectedStage 乐谱跟练',
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-              ),
-              Text(
-                '共 ${filteredScores.length} 首',
-                style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // 4. Scores List
-          ...filteredScores.map((score) {
-            final stageColor = _getStageColor(score.stageLevel);
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PracticeScreen(initialScore: score),
-                    ),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: stageColor.withAlpha(25),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '𝄢',
-                              style: TextStyle(fontSize: 24, color: stageColor),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: stageColor.withAlpha(20),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        score.stageLevel,
-                                        style: TextStyle(fontSize: 10, color: stageColor, fontWeight: FontWeight.bold),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    // Stars
-                                    Row(
-                                      children: List.generate(
-                                        score.difficultyStars,
-                                        (i) => const Icon(Icons.star, size: 12, color: Colors.amber),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  score.title,
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${score.composer} · ${score.keySignature} · ${score.totalNotesCount} 音符 · ${score.tempoBpm.toInt()} BPM',
-                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      // Teaching tip bar
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
+                        Row(
                           children: [
-                            Icon(Icons.lightbulb_outline, size: 14, color: stageColor),
-                            const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                score.teachingFocus,
-                                style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                recent == null
+                                    ? '第一课　·　空弦长弓'
+                                    : '上次练到　·　第 ${score.allNotes[index].measureNumber} 小节',
+                                style: const TextStyle(
+                                  color: Color(0xfff5d7a9),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
+                            ),
+                            const Icon(
+                              Icons.queue_music_rounded,
+                              color: Color(0xfff5d7a9),
+                              size: 32,
                             ),
                           ],
                         ),
+                        const SizedBox(height: 12),
+                        Text(
+                          score.title,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 24,
+                            height: 1.32,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '${score.keySignature}   /   ${bpm.round()} BPM   /   ${score.measures.length} 小节',
+                          style: const TextStyle(color: Color(0xffc9e4d9)),
+                        ),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: () => _open(
+                              context,
+                              PracticeScreen(
+                                initialScore: score,
+                                initialIndex: index,
+                                initialTempo: bpm,
+                              ),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xfff9e8c7),
+                              foregroundColor: const Color(0xff173f37),
+                            ),
+                            label: Text(recent == null ? '开始第一课' : '继续练习'),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          '今日练习',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => onTab(1),
+                        child: const Text('全部课程　›'),
                       ),
                     ],
                   ),
-                ),
-              ),
-            );
-          }),
-        ],
+                  _Entry(
+                    Icons.timelapse,
+                    '五分钟热身',
+                    '慢长弓、第一把位与换把',
+                    () => _open(context, const WarmupScreen()),
+                  ),
+                  _Entry(
+                    Icons.touch_app_outlined,
+                    '把位专项',
+                    '从半把位到拇指把位，按弦定位',
+                    () => _open(context, const PositionScreen()),
+                  ),
+                  if (history.records.firstOrNull?.primaryWeakness
+                      case final String weakness)
+                    _Entry(
+                      Icons.track_changes,
+                      '复习上次难点',
+                      weakness,
+                      () => onTab(4),
+                    )
+                  else
+                    _Entry(
+                      Icons.hearing,
+                      '逐音练习 · 小星星',
+                      '拉准一个音，再看下一个',
+                      () => _open(
+                        context,
+                        PracticeScreen(
+                          initialScore: SampleScores.twinkleLittleStar,
+                          initialMode: PracticeMode.waitForPitch,
+                        ),
+                      ),
+                    ),
+                  _Entry(
+                    Icons.library_music_outlined,
+                    '选择或导入曲谱',
+                    '24 首分级练习与本地乐谱',
+                    () => onTab(3),
+                  ),
+                  const SizedBox(height: 15),
+                  Material(
+                    color: const Color(0xffe5eee5),
+                    borderRadius: BorderRadius.circular(16),
+                    child: ListTile(
+                      onTap: () => onTab(4),
+                      title: Text(
+                        today == 0
+                            ? '完成跟练后，在这里查看进度'
+                            : '今天已练 ${today ~/ 60} 分 ${today % 60} 秒',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.insights),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }
+}
+
+class _Tools extends StatelessWidget {
+  const _Tools();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('练琴工具')),
+    body: ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _Entry(
+          Icons.graphic_eq,
+          '空弦调音',
+          'A4 = 440 Hz，试听四根空弦',
+          () => _open(context, const CelloTunerView()),
+        ),
+        _Entry(
+          Icons.touch_app_outlined,
+          '把位专项',
+          '逐音定位与换把练习',
+          () => _open(context, const PositionScreen()),
+        ),
+        _Entry(
+          Icons.timelapse,
+          '五分钟热身',
+          '三段计时，可随时暂停',
+          () => _open(context, const WarmupScreen()),
+        ),
+        _Entry(
+          Icons.auto_stories_outlined,
+          '右手运弓工坊',
+          '发音点、弓段和八种弓法',
+          () => _open(context, const BowingScreen()),
+        ),
+      ],
+    ),
+  );
+}
+
+class _Entry extends StatelessWidget {
+  final IconData icon;
+  final String title, subtitle;
+  final VoidCallback open;
+  const _Entry(this.icon, this.title, this.subtitle, this.open);
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      ListTile(
+        contentPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xffdcece1),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(icon, color: const Color(0xff195844)),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text(
+          subtitle,
+          style: const TextStyle(fontSize: 13, color: Color(0xff52665d)),
+        ),
+        onTap: open,
+        trailing: const Icon(Icons.chevron_right),
+      ),
+      const Divider(height: 1, color: Color(0xffd5ded6)),
+    ],
+  );
 }

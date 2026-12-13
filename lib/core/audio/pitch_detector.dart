@@ -9,7 +9,6 @@ class YinPitchDetector {
   final int bufferSize;
   final double threshold;
 
-  late final Float64List _differenceBuffer;
   late final Float64List _cumulativeMeanBuffer;
 
   YinPitchDetector({
@@ -17,7 +16,6 @@ class YinPitchDetector {
     this.bufferSize = 2048,
     this.threshold = 0.15,
   }) {
-    _differenceBuffer = Float64List(bufferSize ~/ 2);
     _cumulativeMeanBuffer = Float64List(bufferSize ~/ 2);
   }
 
@@ -45,14 +43,7 @@ class YinPitchDetector {
 
     final halfBufferSize = bufferSize ~/ 2;
 
-    // Step 1: Difference function
-    _difference(buffer, halfBufferSize);
-
-    // Step 2: Cumulative mean normalized difference function
-    _cumulativeMeanNormalizedDifference(halfBufferSize);
-
-    // Step 3: Absolute threshold
-    final tau = _absoluteThreshold(halfBufferSize);
+    final tau = _findPeriod(buffer, halfBufferSize);
     if (tau == -1) {
       return null;
     }
@@ -70,56 +61,31 @@ class YinPitchDetector {
     // Confidence / clarity: 1.0 - cumulative mean value at tau (clamped)
     final clarity = (1.0 - _cumulativeMeanBuffer[tau]).clamp(0.0, 1.0);
 
-    return PitchDetectionResult(
-      pitch: pitchInHz,
-      clarity: clarity,
-      rms: rms,
-    );
+    return PitchDetectionResult(pitch: pitchInHz, clarity: clarity, rms: rms);
   }
 
-  /// Step 1: Squared difference function
-  void _difference(Int16List buffer, int halfSize) {
-    for (int tau = 0; tau < halfSize; tau++) {
-      double sum = 0.0;
-      for (int i = 0; i < halfSize; i++) {
-        final delta = (buffer[i] - buffer[i + tau]) / 32768.0;
-        sum += delta * delta;
-      }
-      _differenceBuffer[tau] = sum;
-    }
-  }
-
-  /// Step 2: Cumulative mean normalized difference function
-  void _cumulativeMeanNormalizedDifference(int halfSize) {
+  /// Compute the normalized difference as each lag becomes available.
+  /// Once the first dip below the YIN threshold has a right neighbour,
+  /// no later lag is needed. The common PCM scale cancels in the ratio.
+  int _findPeriod(Int16List buffer, int halfSize) {
     _cumulativeMeanBuffer[0] = 1.0;
     double runningSum = 0.0;
-
+    bool inDip = false;
     for (int tau = 1; tau < halfSize; tau++) {
-      runningSum += _differenceBuffer[tau];
-      if (runningSum > 0.0) {
-        _cumulativeMeanBuffer[tau] = _differenceBuffer[tau] * tau / runningSum;
-      } else {
-        _cumulativeMeanBuffer[tau] = 1.0;
+      int sum = 0;
+      for (int i = 0; i < halfSize; i++) {
+        final delta = buffer[i] - buffer[i + tau];
+        sum += delta * delta;
       }
-    }
-  }
-
-  /// Step 3: Absolute thresholding
-  int _absoluteThreshold(int halfSize) {
-    int tau = 2;
-    // Lower frequency limit (e.g. 50Hz at 44100Hz is tau ~ 882)
-    while (tau < halfSize) {
-      if (_cumulativeMeanBuffer[tau] < threshold) {
-        // Find local minimum
-        while (tau + 1 < halfSize &&
-            _cumulativeMeanBuffer[tau + 1] < _cumulativeMeanBuffer[tau]) {
-          tau++;
-        }
-        return tau;
+      runningSum += sum;
+      final normalized = runningSum > 0 ? sum * tau / runningSum : 1.0;
+      _cumulativeMeanBuffer[tau] = normalized;
+      if (inDip && normalized >= _cumulativeMeanBuffer[tau - 1]) {
+        return tau - 1;
       }
-      tau++;
+      inDip = tau >= 2 && normalized < threshold;
     }
-    return -1;
+    return inDip ? halfSize - 1 : -1;
   }
 
   /// Step 4: Parabolic interpolation around local minimum
@@ -130,11 +96,12 @@ class YinPitchDetector {
     final s1 = _cumulativeMeanBuffer[tau];
     final s2 = _cumulativeMeanBuffer[tau + 1];
 
-    final bottom = 2.0 * (2.0 * s1 - s2 - s0);
-    if (bottom == 0.0) return tau.toDouble();
-
-    final delta = (s0 - s2) / bottom;
-    return tau + delta;
+    // Vertex of the parabola through samples at -1, 0 and +1.
+    // A lower right neighbour must move the estimated period to the right.
+    final curvature = s0 - 2.0 * s1 + s2;
+    if (curvature <= 0) return tau.toDouble();
+    final delta = (s0 - s2) / (2.0 * curvature);
+    return tau + delta.clamp(-0.5, 0.5);
   }
 }
 

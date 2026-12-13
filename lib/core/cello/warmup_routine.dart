@@ -10,6 +10,22 @@ class WarmupStepItem {
   final String techniqueFocus;
   final int targetHoldSeconds;
 
+  CelloFingering get fingering {
+    final semitones = midi - string.openMidi;
+    return CelloFingering(
+      string: string,
+      position: position,
+      finger: semitones == 0
+          ? CelloFinger.open
+          : CelloFinger.values[(semitones - position.shiftFromOpen + 1).clamp(
+              1,
+              4,
+            )],
+      semitonesFromNut: semitones,
+      description: title,
+    );
+  }
+
   const WarmupStepItem({
     required this.title,
     required this.noteName,
@@ -105,7 +121,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringII,
           position: CelloPosition.first,
           techniqueFocus: '距琴枕大二度开音，左手大拇指轻贴琴颈后侧',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
         WarmupStepItem(
           title: 'D弦 2指 F3 (半音)',
@@ -114,7 +130,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringII,
           position: CelloPosition.first,
           techniqueFocus: '小二度半音：2指紧贴1指，体会手指贴合触感',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
         WarmupStepItem(
           title: 'D弦 4指 G3 (全音)',
@@ -123,7 +139,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringII,
           position: CelloPosition.first,
           techniqueFocus: '小指垂直站立，指尖垂直落弦，与G空弦八度共鸣',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
         WarmupStepItem(
           title: 'A弦 1指 B3',
@@ -132,7 +148,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringI,
           position: CelloPosition.first,
           techniqueFocus: 'A弦1指标准开音，手腕平直不塌陷',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
         WarmupStepItem(
           title: 'A弦 2指 C4 (中央C)',
@@ -141,7 +157,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringI,
           position: CelloPosition.first,
           techniqueFocus: '紧贴1指半音，手型集中',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
         WarmupStepItem(
           title: 'A弦 4指 D4',
@@ -150,7 +166,7 @@ class DailyWarmupRoutine {
           string: CelloString.stringI,
           position: CelloPosition.first,
           techniqueFocus: '高音D，拉响时感受D弦空弦纯八度强烈共振',
-          targetHoldSeconds: 15,
+          targetHoldSeconds: 20,
         ),
       ],
     ),
@@ -188,6 +204,33 @@ class DailyWarmupRoutine {
           string: CelloString.stringI,
           position: CelloPosition.fourth,
           techniqueFocus: '高音G4，感受琴身整体振动与G弦双八度共振',
+          targetHoldSeconds: 20,
+        ),
+        WarmupStepItem(
+          title: 'A弦 4把位 1指 E4 回落',
+          noteName: 'E4',
+          midi: 64,
+          string: CelloString.stringI,
+          position: CelloPosition.fourth,
+          techniqueFocus: '松开小指，复核一指落点，准备同指回移',
+          targetHoldSeconds: 20,
+        ),
+        WarmupStepItem(
+          title: 'A弦 1把位 1指 B3 回移',
+          noteName: 'B3',
+          midi: 59,
+          string: CelloString.stringI,
+          position: CelloPosition.first,
+          techniqueFocus: '减轻指压，沿弦回到起始音，听音高校准落点',
+          targetHoldSeconds: 20,
+        ),
+        WarmupStepItem(
+          title: 'A弦 4把位 1指 E4 复核',
+          noteName: 'E4',
+          midi: 64,
+          string: CelloString.stringI,
+          position: CelloPosition.fourth,
+          techniqueFocus: '再做一次同指换把，换弓时保持手腕放松',
           targetHoldSeconds: 20,
         ),
       ],

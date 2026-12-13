@@ -1,186 +1,250 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:isolate';
+import 'dart:typed_data' show Int16List;
 import 'package:flutter/foundation.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import 'note_converter.dart';
 import 'pitch_detector.dart';
 
-/// State of the audio recording & pitch detection service
-enum AudioServiceState {
-  stopped,
-  starting,
-  recording,
-  paused,
-  error,
-}
+enum AudioServiceState { stopped, starting, recording, error }
 
-/// Service that handles microphone audio capture and feeds PCM data
-/// to the YIN pitch detection engine in real-time.
+/// One recording lease at a time. The owner is checked both when queuing
+/// and when executing an operation, including after a permission prompt.
 class AudioRecorderService {
-  static final AudioRecorderService _instance = AudioRecorderService._internal();
-  factory AudioRecorderService() => _instance;
-  AudioRecorderService._internal();
+  static final _shared = AudioRecorderService._();
+  factory AudioRecorderService() => _shared;
+  AudioRecorderService._();
+  @visibleForTesting
+  AudioRecorderService.testing(AudioRecorder recorder) : _recorder = recorder;
 
-  final AudioRecorder _recorder = AudioRecorder();
-  late final YinPitchDetector _pitchDetector = YinPitchDetector(
-    sampleRate: 44100,
-    bufferSize: 2048,
-    threshold: 0.15,
-  );
-
-  StreamSubscription<Uint8List>? _recordSubscription;
-  final StreamController<NoteInfo?> _pitchStreamController =
-      StreamController<NoteInfo?>.broadcast();
-  final StreamController<AudioServiceState> _stateStreamController =
-      StreamController<AudioServiceState>.broadcast();
-
+  AudioRecorder? _recorder;
+  AudioRecorder get _input => _recorder ??= AudioRecorder();
+  final _pitches = StreamController<NoteInfo?>.broadcast();
+  final _states = StreamController<AudioServiceState>.broadcast();
+  Stream<NoteInfo?> get pitchStream => _pitches.stream;
+  Stream<AudioServiceState> get stateStream => _states.stream;
   AudioServiceState _state = AudioServiceState.stopped;
   AudioServiceState get state => _state;
+  String? lastError;
+  final double referenceA4 = 440;
+  Object? _owner;
+  Future<bool>? _starting;
+  int _revision = 0;
+  Future<void> _tail = Future.value();
+  StreamSubscription<Uint8List>? _subscription;
+  StreamSubscription<RecordState>? _recorderState;
+  Isolate? _worker;
+  ReceivePort? _output;
+  bool _nativeOpen = false;
 
-  Stream<NoteInfo?> get pitchStream => _pitchStreamController.stream;
-  Stream<AudioServiceState> get stateStream => _stateStreamController.stream;
-
-  // Sliding buffer for accumulating 16-bit PCM samples
-  final int _bufferSize = 2048;
-  late final Int16List _pcmBuffer = Int16List(_bufferSize);
-  int _bufferWritePos = 0;
-
-  // Base A4 reference frequency (default 440.0Hz, some orchestras use 442.0Hz)
-  double referenceA4 = 440.0;
-  double centsTolerance = 10.0;
-
-  void _setState(AudioServiceState newState) {
-    _state = newState;
-    _stateStreamController.add(newState);
+  void _set(AudioServiceState state) {
+    _state = state;
+    _states.add(state);
   }
 
-  /// Request microphone permission
-  Future<bool> requestPermission() async {
-    final status = await Permission.microphone.request();
-    return status.isGranted;
+  Future<T> _serial<T>(Future<T> Function() operation) {
+    final result = _tail.then((_) => operation());
+    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
   }
 
-  /// Starts real-time listening and pitch detection.
-  Future<bool> start() async {
-    if (_state == AudioServiceState.recording) return true;
+  Future<bool> start(Object owner, {void Function(Uint8List)? onPcm}) {
+    if (identical(owner, _owner)) {
+      if (_starting != null) return _starting!;
+      if (state == AudioServiceState.recording) return Future.value(true);
+    }
+    final ticket = ++_revision;
+    _owner = owner;
+    bool valid() => ticket == _revision;
+    return _starting =
+        _serial(() async {
+          if (!valid()) return false;
+          await _close();
+          if (!valid()) return false;
+          _set(AudioServiceState.starting);
+          lastError = null;
+          try {
+            // record requests permission itself. Never chain a second system prompt.
+            if (!await _input.hasPermission()) {
+              if (valid()) {
+                lastError = '麦克风未授权。可以继续看谱或听示范。';
+                _set(AudioServiceState.error);
+              }
+              return false;
+            }
+            if (!valid()) return false;
+            final port = _output = ReceivePort();
+            final ready = Completer<SendPort>();
+            var pending = 0;
+            void interrupted() {
+              if (!valid()) return;
+              lastError = '拾音已中断，请检查麦克风后重试';
+              _set(AudioServiceState.error);
+              unawaited(stop(owner));
+            }
 
-    _setState(AudioServiceState.starting);
+            port.listen((event) {
+              if (event is SendPort) {
+                ready.complete(event);
+              } else if (valid()) {
+                if (event == true) {
+                  pending--;
+                } else if (event == null || event is NoteInfo) {
+                  _pitches.add(event as NoteInfo?);
+                } else {
+                  interrupted();
+                }
+              }
+            });
+            _worker = await Isolate.spawn(
+              _listen,
+              port.sendPort,
+              onError: port.sendPort,
+            );
+            final sink = await ready.future.timeout(const Duration(seconds: 4));
+            if (!valid()) return false;
+            final stream = await _input.startStream(
+              const RecordConfig(
+                encoder: AudioEncoder.pcm16bits,
+                sampleRate: 44100,
+                numChannels: 1,
+                // Let record_android size AudioRecord from the device minimum.
+                // PcmPitchProcessor maintains its own fixed analysis window.
+                androidConfig: AndroidRecordConfig(
+                  audioSource: AndroidAudioSource.mic,
+                  manageBluetooth: false,
+                  muteAudio: false,
+                  audioManagerMode: AudioManagerMode.modeNormal,
+                ),
+              ),
+            );
+            _nativeOpen = true;
+            if (!valid()) return false;
+            _subscription = stream.listen(
+              (chunk) {
+                if (!valid() || chunk.isEmpty) return;
+                onPcm?.call(chunk);
+                // Bound latency on slow devices. Reset the overlap after a gap.
+                if (pending >= 6) {
+                  if (pending == 6) {
+                    sink.send(false);
+                    pending++;
+                  }
+                  return;
+                }
+                pending++;
+                sink.send(chunk);
+              },
+              onError: (Object _) => interrupted(),
+              onDone: interrupted,
+            );
+            _recorderState = _input.onStateChanged().listen((s) {
+              if (s == RecordState.pause || s == RecordState.stop) {
+                interrupted();
+              }
+            }, onError: (Object _) => interrupted());
+            _set(AudioServiceState.recording);
+            return true;
+          } catch (e) {
+            debugPrint('Cannot start microphone: $e');
+            if (valid()) {
+              lastError = '无法开启拾音，请关闭占用麦克风的应用后重试';
+              _set(AudioServiceState.error);
+            }
+            await _close();
+            return false;
+          } finally {
+            if (!valid()) await _close();
+          }
+        }).whenComplete(() {
+          if (valid()) _starting = null;
+        });
+  }
 
-    try {
-      final hasPermission = await _recorder.hasPermission();
-      if (!hasPermission) {
-        final granted = await requestPermission();
-        if (!granted) {
-          _setState(AudioServiceState.error);
-          return false;
-        }
+  Future<void> stop(Object owner) {
+    if (!identical(owner, _owner)) return Future.value();
+    _owner = null;
+    _starting = null;
+    ++_revision;
+    return _serial(() async {
+      await _close();
+      _set(AudioServiceState.stopped);
+    });
+  }
+
+  Future<void> _close() async {
+    _worker?.kill(priority: Isolate.immediate);
+    _worker = null;
+    _output?.close();
+    _output = null;
+    await _recorderState?.cancel();
+    _recorderState = null;
+    await _subscription?.cancel();
+    _subscription = null;
+    if (_nativeOpen) {
+      _nativeOpen = false;
+      try {
+        await _input.stop();
+      } catch (e) {
+        debugPrint('Microphone stop failed: $e');
+        try {
+          await _input.dispose();
+        } catch (_) {}
+        _recorder = null;
       }
-
-      // Start 44.1kHz mono PCM 16-bit stream with direct mic source and no ducking
-      final recordStream = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 44100,
-          numChannels: 1,
-          autoGain: false,
-          echoCancel: false,
-          noiseSuppress: false,
-          androidConfig: AndroidRecordConfig(
-            audioSource: AndroidAudioSource.mic,
-            manageBluetooth: false,
-            muteAudio: false,
-            audioManagerMode: AudioManagerMode.modeNormal,
-          ),
-        ),
-      );
-
-      _bufferWritePos = 0;
-      _pcmBuffer.fillRange(0, _bufferSize, 0);
-
-      _recordSubscription = recordStream.listen(
-        _onAudioChunkReceived,
-        onError: (err) {
-          debugPrint('Audio recording error: $err');
-          _setState(AudioServiceState.error);
-        },
-        onDone: () {
-          _setState(AudioServiceState.stopped);
-        },
-      );
-
-      _setState(AudioServiceState.recording);
-      return true;
-    } catch (e) {
-      debugPrint('Failed to start audio recorder: $e');
-      _setState(AudioServiceState.error);
-      return false;
     }
   }
 
-  /// Process incoming byte stream
-  void _onAudioChunkReceived(Uint8List chunk) {
-    if (chunk.isEmpty) return;
+  static void _listen(SendPort out) {
+    final input = ReceivePort();
+    final processor = PcmPitchProcessor();
+    out.send(input.sendPort);
+    input.listen((data) {
+      if (data is Uint8List) {
+        processor.add(data, out.send);
+      } else {
+        processor.reset();
+        out.send(null);
+      }
+      out.send(true);
+    });
+  }
+}
 
-    // Convert bytes (little-endian 16-bit signed PCM) to Int16
-    final byteData = ByteData.sublistView(chunk);
-    final sampleCount = chunk.length ~/ 2;
+/// Keep odd trailing bytes across chunks and use a 50% overlapping YIN window.
+class PcmPitchProcessor {
+  final _detector = YinPitchDetector();
+  final _buffer = Int16List(2048);
+  int _pos = 0;
+  int? _low;
 
-    for (int i = 0; i < sampleCount; i++) {
-      final sample = byteData.getInt16(i * 2, Endian.little);
-      _pcmBuffer[_bufferWritePos] = sample;
-      _bufferWritePos++;
+  void reset() {
+    _pos = 0;
+    _low = null;
+  }
 
-      // When we have filled the buffer, run pitch detection
-      if (_bufferWritePos >= _bufferSize) {
-        _analyzeBuffer();
-        // Shift buffer by half to have 50% overlap for responsiveness
-        final half = _bufferSize ~/ 2;
-        _pcmBuffer.setRange(0, half, _pcmBuffer.sublist(half, _bufferSize));
-        _bufferWritePos = half;
+  void add(Uint8List chunk, void Function(NoteInfo?) emit) {
+    for (final b in chunk) {
+      if (_low == null) {
+        _low = b;
+        continue;
+      }
+      _buffer[_pos++] = _low! | (b << 8);
+      _low = null;
+      if (_pos == _buffer.length) {
+        final pitch = _detector.getPitch(_buffer);
+        emit(
+          pitch == null || pitch.clarity < 0.7
+              ? null
+              : NoteConverter.frequencyToNote(
+                  pitch.pitch,
+                  confidence: pitch.clarity,
+                ),
+        );
+        _buffer.setRange(0, 1024, _buffer, 1024);
+        _pos = 1024;
       }
     }
-  }
-
-  /// Run YIN pitch detection on current buffer
-  void _analyzeBuffer() {
-    final result = _pitchDetector.getPitch(_pcmBuffer);
-
-    if (result != null && result.clarity >= 0.50) {
-      final noteInfo = NoteConverter.frequencyToNote(
-        result.pitch,
-        a4: referenceA4,
-        toleranceCents: centsTolerance,
-        confidence: result.clarity,
-      );
-      _pitchStreamController.add(noteInfo);
-    } else {
-      // Signal silence or unvoiced frame
-      _pitchStreamController.add(null);
-    }
-  }
-
-  /// Stop listening
-  Future<void> stop() async {
-    if (_state == AudioServiceState.stopped) return;
-
-    await _recordSubscription?.cancel();
-    _recordSubscription = null;
-
-    try {
-      await _recorder.stop();
-    } catch (_) {}
-
-    _setState(AudioServiceState.stopped);
-    _pitchStreamController.add(null);
-  }
-
-  /// Dispose resources
-  Future<void> dispose() async {
-    await stop();
-    await _pitchStreamController.close();
-    await _stateStreamController.close();
-    await _recorder.dispose();
   }
 }

@@ -1,350 +1,372 @@
 import 'package:flutter/material.dart';
 import '../core/cello/cello_constants.dart';
 import '../core/score/practice_diagnostic_engine.dart';
-import '../core/score/sample_scores.dart';
+import '../core/score/practice_history_manager.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
 
-/// Interactive Post-Practice Performance Diagnostic & Evaluation Dialog.
-class PracticeReportDialog extends StatelessWidget {
+class PracticeReportDialog extends StatefulWidget {
   final PracticeDiagnosticReport report;
+  final bool waitForPitch;
   final VoidCallback onRetry;
+  final void Function(int, int)? onPracticeRange;
+  final Future<void> Function()? onReplay;
+  final VoidCallback? onStopReplay;
 
   const PracticeReportDialog({
     super.key,
     required this.report,
+    this.waitForPitch = false,
     required this.onRetry,
+    this.onPracticeRange,
+    this.onReplay,
+    this.onStopReplay,
   });
 
   static Future<void> show(
     BuildContext context, {
     required PracticeDiagnosticReport report,
+    bool waitForPitch = false,
     required VoidCallback onRetry,
+    void Function(int, int)? onPracticeRange,
+    Future<void> Function()? onReplay,
+    VoidCallback? onStopReplay,
   }) {
-    return showDialog(
+    return showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => PracticeReportDialog(
+      builder: (_) => PracticeReportDialog(
         report: report,
+        waitForPitch: waitForPitch,
         onRetry: onRetry,
+        onPracticeRange: onPracticeRange,
+        onReplay: onReplay,
+        onStopReplay: onStopReplay,
       ),
     );
   }
 
-  Color _getScoreColor(int score) {
-    if (score >= 85) return const Color(0xFF2ECC71); // Green
-    if (score >= 70) return const Color(0xFF3498DB); // Blue
-    if (score >= 55) return const Color(0xFFE67E22); // Orange
-    return const Color(0xFFE74C3C); // Red
+  @override
+  State<PracticeReportDialog> createState() => _PracticeReportDialogState();
+}
+
+class _PracticeReportDialogState extends State<PracticeReportDialog> {
+  static const _ink = Color(0xff173f37);
+  bool _closed = false;
+
+  void _stopOnClose() {
+    if (_closed) return;
+    _closed = true;
+    widget.onStopReplay?.call();
+  }
+
+  void _close() {
+    _stopOnClose();
+    Navigator.pop(context);
+  }
+
+  @override
+  void dispose() {
+    _stopOnClose();
+    super.dispose();
+  }
+
+  Future<void> _replay() async {
+    try {
+      await widget.onReplay!();
+    } catch (_) {
+      if (mounted && !_closed) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('暂时无法播放本轮录音。')));
+      }
+    }
+  }
+
+  void _openExercise(SkillDiagnosticItem item) {
+    final navigator = Navigator.of(context);
+    final group = item.recommendedPositionIndex;
+    final score = group == null
+        ? PracticeHistoryManager().findScore(item.recommendedScoreId ?? '')
+        : null;
+    if (group == null && score == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('暂时找不到该曲目。')));
+      return;
+    }
+    _close();
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => group != null
+            ? PositionScreen(initialGroupIndex: group)
+            : PracticeScreen(initialScore: score!),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final scoreColor = _getScoreColor(report.overallScore);
-
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 680),
-        child: Column(
-          children: [
-            // 1. Header Banner
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-              decoration: BoxDecoration(
-                color: scoreColor.withAlpha(20),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              child: Row(
-                children: [
-                  // Circular Score
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: scoreColor.withAlpha(50),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          '${report.overallScore}',
-                          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: scoreColor),
-                        ),
-                        const Text('综合评分', style: TextStyle(fontSize: 9, color: Colors.grey, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: scoreColor,
-                                borderRadius: BorderRadius.circular(6),
+    final r = widget.report;
+    final a = r.suggestedStartIndex, b = r.suggestedEndIndex;
+    final fingers = r.fingerStats.values.where(
+      (s) => s.finger != CelloFinger.open && s.totalNotes > 0,
+    );
+    final strings = r.stringStats.values.where((s) => s.totalNotes > 0);
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _stopOnClose();
+      },
+      child: Dialog(
+        backgroundColor: const Color(0xfff7f7f2),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 700),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    Container(
+                      color: _ink,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            r.score.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (r.hasEvidence) ...[
+                            Text(
+                              widget.waitForPitch
+                                  ? '逐音达标  ${r.inTuneCount} / ${r.totalNotes} 音'
+                                  : '音准达标率  ${r.overallScore}%',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 25,
+                                color: Colors.white,
                               ),
-                              child: Text(
-                                report.performanceGrade,
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '识别 ${r.recognizedCount} / ${r.totalNotes} 音  ·  覆盖率 ${r.completionScore}%',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            const SizedBox(height: 10),
+                            LinearProgressIndicator(
+                              value: r.completionScore / 100,
+                              color: const Color(0xffabd9bb),
+                              backgroundColor: Colors.white24,
+                            ),
+                          ] else
+                            Text(
+                              r.performanceGrade,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!r.hasEvidence)
+                            const Text(
+                              '本轮未评分，也没有写入档案。请检查麦克风权限，靠近设备拉一个长音，再试一次。',
+                              style: TextStyle(height: 1.6),
+                            )
+                          else ...[
+                            if (widget.waitForPitch)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 12),
+                                child: Text('逐音练允许反复尝试，达标进度不计入跟节拍的音准率。'),
+                              ),
+                            Wrap(
+                              spacing: 14,
+                              runSpacing: 6,
+                              children: [
+                                Text(
+                                  '达标 ${r.inTuneCount}',
+                                  style: const TextStyle(
+                                    color: _ink,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text('偏高 ${r.sharpCount}'),
+                                Text('偏低 ${r.flatCount}'),
+                                Text('未识别 ${r.missedCount}'),
+                              ],
+                            ),
+                            if (r.missedCount > 0)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: Text('跳过或未识别的音只影响覆盖率。'),
+                              ),
+                            const SizedBox(height: 12),
+                            if (r.focusText != null) ...[
+                              Text(
+                                r.focusText!,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: _ink,
+                                  fontSize: 17,
+                                ),
+                              ),
+                              if (a != null &&
+                                  b != null &&
+                                  widget.onPracticeRange != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: FilledButton.icon(
+                                    onPressed: () {
+                                      _close();
+                                      widget.onPracticeRange!(a, b);
+                                    },
+                                    icon: const Icon(Icons.repeat),
+                                    label: const Text('0.75 倍速重练这一小节'),
+                                  ),
+                                ),
+                            ] else if (r.missedCount == 0 &&
+                                !widget.waitForPitch)
+                              Text(
+                                r.performanceGrade,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: _ink,
+                                ),
+                              ),
+                          ],
+                          if (widget.onReplay != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _replay,
+                                      icon: const Icon(Icons.headphones),
+                                      label: const Text('听本轮录音'),
+                                    ),
+                                  ),
+                                  if (widget.onStopReplay != null)
+                                    IconButton(
+                                      tooltip: '停止回放',
+                                      onPressed: widget.onStopReplay,
+                                      icon: const Icon(
+                                        Icons.stop_circle_outlined,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          for (final d in r.diagnostics) ...[
+                            const Divider(height: 24),
+                            Text(
+                              d.skillTitle,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: _ink,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '${d.symptom}${d.causeAndTip}',
+                              style: const TextStyle(height: 1.5),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () => _openExercise(d),
+                                label: Text(d.recommendedAction),
+                                icon: const Icon(Icons.arrow_forward),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          report.score.title,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          '总计 ${report.totalNotes} 音符 · 完美音准 ${report.inTuneCount} · 偏高 ${report.sharpCount} · 偏低 ${report.flatCount}',
-                          style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 2. Scrollable Report Body
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                children: [
-                  // 2.1 Four Core Skill Metrics
-                  const Text('📊 四维技能考核评分', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(child: _buildMetricTile('音准准确率', '${report.intonationScore}%', _getScoreColor(report.intonationScore))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildMetricTile('手指均衡度', '${report.fingerBalanceScore}%', _getScoreColor(report.fingerBalanceScore))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildMetricTile('琴弦控制力', '${report.stringControlScore}%', _getScoreColor(report.stringControlScore))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildMetricTile('完成饱满度', '${report.completionScore}%', _getScoreColor(report.completionScore))),
-                    ],
-                  ),
-                  const Divider(height: 24),
-
-                  // 2.2 Finger Status Breakdown
-                  const Text('🖐 各手指音准与力量表现', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                  const SizedBox(height: 8),
-                  ...CelloFinger.values.where((f) => f != CelloFinger.open).map((finger) {
-                    final stat = report.fingerStats[finger];
-                    if (stat == null || stat.totalNotes == 0) return const SizedBox.shrink();
-                    final accColor = _getScoreColor(stat.accuracy);
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 82,
-                            child: Text(finger.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                          ),
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: LinearProgressIndicator(
-                                value: stat.accuracy / 100.0,
-                                backgroundColor: Colors.grey.shade200,
-                                valueColor: AlwaysStoppedAnimation(accColor),
-                                minHeight: 8,
+                          if (fingers.isNotEmpty || strings.isNotEmpty)
+                            ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              title: const Text(
+                                '按推荐指法与用弦查看',
+                                style: TextStyle(fontSize: 15),
                               ),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.stretch,
+                              children: [
+                                const Text('根据乐谱分组，无法确认实际用指和用弦。'),
+                                for (final f in fingers)
+                                  _stat(
+                                    f.finger.label,
+                                    f.inTuneNotes,
+                                    f.totalNotes,
+                                  ),
+                                for (final s in strings)
+                                  _stat(
+                                    s.string.name,
+                                    s.inTuneNotes,
+                                    s.totalNotes,
+                                  ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          SizedBox(
-                            width: 38,
-                            child: Text(
-                              '${stat.accuracy}%',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: accColor),
-                              textAlign: TextAlign.end,
-                            ),
-                          ),
                         ],
                       ),
-                    );
-                  }),
-                  const Divider(height: 24),
-
-                  // 2.3 Intelligent Diagnostics & Actionable Advice
-                  Row(
-                    children: [
-                      const Icon(Icons.psychology, size: 18, color: Color(0xFF6C5CE7)),
-                      const SizedBox(width: 6),
-                      const Text(
-                        '智能诊断 · 薄弱项技术解析',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ...report.diagnostics.map((diag) => _buildDiagnosticCard(context, diag)),
-                ],
-              ),
-            ),
-
-            // 3. Bottom Action Bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        onRetry();
-                      },
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: const Text('再练一遍'),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF6C5CE7)),
-                      child: const Text('完成练习'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMetricTile(String title, String val, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(15),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          Text(val, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: color)),
-          const SizedBox(height: 2),
-          Text(title, style: const TextStyle(fontSize: 10, color: Colors.blueGrey), maxLines: 1),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDiagnosticCard(BuildContext context, SkillDiagnosticItem diag) {
-    final Color badgeColor = diag.isWeakness ? const Color(0xFFE67E22) : const Color(0xFF2ECC71);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: diag.isWeakness ? const Color(0xFFFFFBF5) : const Color(0xFFF6FFF9),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: diag.isWeakness ? Colors.orange.shade200 : Colors.green.shade200,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                diag.skillTitle,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: badgeColor,
-                  borderRadius: BorderRadius.circular(4),
+                  ],
                 ),
-                child: Text(
-                  diag.statusLevel,
-                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: () {
+                          _close();
+                          widget.onRetry();
+                        },
+                        child: const Text('再练一遍'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _close,
+                        child: const Text('完成练习'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            '🔍 现象：${diag.symptom}',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '💡 诊断成因与秘诀：${diag.causeAndTip}',
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155), height: 1.4),
-          ),
-          if (diag.isWeakness) ...[
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                InkWell(
-                  onTap: () {
-                    Navigator.pop(context);
-                    if (diag.recommendedPositionIndex != null) {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const PositionScreen()),
-                      );
-                    } else if (diag.recommendedScoreId != null) {
-                      final score = SampleScores.allCurriculumScores.firstWhere(
-                        (s) => s.id == diag.recommendedScoreId,
-                        orElse: () => SampleScores.bachSuiteNo1Prelude,
-                      );
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => PracticeScreen(initialScore: score)),
-                      );
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF6C5CE7).withAlpha(15),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.arrow_forward, size: 13, color: Color(0xFF6C5CE7)),
-                        const SizedBox(width: 4),
-                        Text(
-                          '前往针对性强化训练',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF6C5CE7)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
+
+  Widget _stat(String label, int good, int total) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Text('$good / $total 达标'),
+      ],
+    ),
+  );
 }

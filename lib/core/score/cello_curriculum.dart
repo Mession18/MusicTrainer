@@ -301,7 +301,7 @@ class CelloCurriculumManager {
           stepNumber: 9,
           title: '半把位 (Half Position) 探索与降号调式',
           school: '巴赫小步舞曲调性体系',
-          objective: '掌握半把位（1指后退半音靠近弦枕）按弦手感，处理降B3、降E3等降号调式音符。',
+          objective: '掌握半把位（1指后退半音靠近弦枕）按弦手感，处理降B3等降号调式音符。',
           biomechanicsTips: [
             '整个左手手架连同大拇指整体向琴枕方向后退1.5厘米，绝不可单独掰歪1指。',
             '手指触弦点更贴近弦枕，手腕保持松弛平直，不耸肩不紧缩。',
@@ -309,7 +309,7 @@ class CelloCurriculumManager {
           commonPitfalls: [
             '降B音按不够低：导致音准偏高，应利用耳朵主动对比D空弦与G空弦的三度共振。',
           ],
-          passingCriteria: '流畅演奏巴赫G小调第二小步舞曲，降B与降E音准纯净，半把位转换自如。',
+          passingCriteria: '流畅演奏巴赫G小调第二小步舞曲，降B音准稳定，半把位转换自如。',
           score: SampleScores.bachMinuet2,
         ),
         CurriculumStep(
@@ -402,7 +402,7 @@ class CelloCurriculumManager {
           objective: '以左手拇指卡在琴颈结合处拐角凹槽为锚点，掌握第4把位高音G4、F#4的纯净音准。',
           biomechanicsTips: [
             '大拇指自然贴在琴颈根部的弧形凹槽中，形成天然空间坐标，手腕微躬环抱琴肩。',
-            '4指G4按响时与G空弦产生泛音同振共鸣，琴腔轰鸣即证明音准绝对准确。',
+            '4指G4按响时与G空弦产生泛音同振共鸣，可结合调音器复核音准。',
           ],
           commonPitfalls: [
             '拇指移位脱扣：拇指滑出凹槽导致失去定位基准，整个第4把位音准偏低。',
@@ -412,17 +412,17 @@ class CelloCurriculumManager {
         ),
         CurriculumStep(
           stepNumber: 14,
-          title: '同指滑移换把 (Same-Finger Glissando Shift)',
+          title: '第 1 把位与第 4 把位间的换把',
           school: '勃拉姆斯维也纳浪漫乐派',
-          objective: '学习大提琴最常用的“同指换把”技巧，从第1把位向第4把位平滑滑移，音色温柔如摇篮。',
+          objective: '在 D 弦上从第 1 把位的 G3 平滑换至第 4 把位的 B3，听清换把后的音高。',
           biomechanicsTips: [
-            '换把滑行瞬间右手运弓压力减轻30%，左手原手指轻轻在弦面上轻贴滑行至目标音。',
+            '换把时稍放松弓压，左手指轻贴琴弦移动，换把后用 3 指按住 B3。',
             '到达目标音后，右手运弓重新恢复丰满共鸣，产生极具感染力的声乐滑移感。',
           ],
           commonPitfalls: [
             '滑音粗暴如刹车：换把过程中死死按住琴弦导致发出刺耳尖叫声，滑弦时必须如羽毛轻掠。',
           ],
-          passingCriteria: '在《勃拉姆斯摇篮曲》中，1把位至4把位同指换把温婉如丝，无粗糙滑音。',
+          passingCriteria: '在《勃拉姆斯摇篮曲》中，1把位至4把位换把温婉如丝，无粗糙滑音。',
           score: SampleScores.brahmsLullaby,
         ),
         CurriculumStep(
@@ -510,24 +510,24 @@ class CelloCurriculumManager {
         ),
         CurriculumStep(
           stepNumber: 18,
-          title: '双音平衡运弓与圣咏和声共鸣',
+          title: '双音预备 · 圣咏单声部换弦',
           school: '巴赫复调双弦和声体系',
-          objective: '掌握双音和弦运弓（双弦接触平面），左手双指同时立弦发音，感受和声共振。',
+          objective: '先单独拉清旋律，预备双音练习。此处仅检测单音，双音需另行练习。',
           biomechanicsTips: [
-            '右手运弓平面精准停留在相邻两弦正夹角处，让弓毛以相同重力同时接触两弦。',
-            '左手两指各自独立站立，第一关节绝不塌陷倒伏，避免压瘪邻弦产生哑音。',
+            '拉 D 弦时先观察弓的位置，再平稳地过渡到 A 弦。',
+            '换弦前预备好左手下一音的指法，听两个音的衔接。',
           ],
           commonPitfalls: [
-            '偏弦问题：弓毛只碰到一根弦而漏掉另一根，必须微调大臂高度找到双弦平衡点。',
+            '换弦时误碰邻弦，先放慢速度，减小右臂动作幅度。',
           ],
-          passingCriteria: '在巴赫圣咏练习中，双弦持续共鸣饱满，双音音程协和纯净无杂音。',
+          passingCriteria: '单声部练习中两弦发音清楚，切换时没有多余的杂音。',
           score: SampleScores.bachDoubleStopChorale,
         ),
         CurriculumStep(
           stepNumber: 19,
           title: '6/8 拍吉格舞曲欢快弹跳弓 (Spiccato)',
           school: '巴赫巴洛克欢快舞曲体系',
-          objective: '掌握中弓弹性平衡点上的弹跳弓法，6/8拍欢快跳跃，十六分音符颗粒剔透。',
+          objective: '掌握中弓弹性平衡点上的弹跳弓法，6/8 拍中每三个八分音符为一组，注意两组的重心。',
           biomechanicsTips: [
             '右手指关节放松富有弹性，依靠弓子自身弹力从弦上自然弹起，不可用手臂猛力敲打。',
             '换弦动作以右前臂小幅度圆弧转动完成，弓毛自然划出抛物线弹跳轨迹。',
@@ -535,7 +535,7 @@ class CelloCurriculumManager {
           commonPitfalls: [
             '用死力敲弦：把弹跳弓做成砸琴动作，发出粗硬的噪音，弹跳弓核心在于“顺应反弹”。',
           ],
-          passingCriteria: '在84 BPM速度下完整演绎巴赫第一组曲《吉格舞曲》，弹跳轻灵充满跃动感。',
+          passingCriteria: '在84 BPM速度下演奏《吉格舞曲》教学片段，弹跳轻灵充满跃动感。',
           score: SampleScores.bachSuite1Gigue,
         ),
         CurriculumStep(

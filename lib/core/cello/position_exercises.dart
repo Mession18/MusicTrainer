@@ -9,6 +9,14 @@ class PositionExerciseItem {
   final CelloFinger finger;
   final String tip;
 
+  CelloFingering get fingering => CelloFingering(
+    string: string,
+    position: position,
+    finger: finger,
+    semitonesFromNut: midi - string.openMidi,
+    description: title,
+  );
+
   const PositionExerciseItem({
     required this.title,
     required this.noteName,
@@ -400,7 +408,7 @@ class CelloPositionExercises {
           string: CelloString.stringI,
           position: CelloPosition.fifth,
           finger: CelloFinger.fourth,
-          tip: '纯八度泛音点！与A空弦同音，明亮饱满',
+          tip: '对照 A 空弦，听高八度的共鸣',
         ),
         PositionExerciseItem(
           title: 'D弦 5把位 1指 B3',
