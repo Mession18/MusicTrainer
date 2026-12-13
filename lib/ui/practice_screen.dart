@@ -7,6 +7,9 @@ import '../core/audio/practice_take.dart';
 import '../core/audio/score_wave.dart';
 import '../core/score/note_evidence.dart';
 import '../core/score/phrase_plan.dart';
+import '../core/score/piano_arrangement.dart';
+import '../core/score/piano_part.dart';
+import '../core/score/tempo_follower.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
@@ -79,6 +82,48 @@ class _PracticeScreenState extends State<PracticeScreen>
   );
   late int index = widget.initialIndex.clamp(options.start, options.end);
   PracticeDiagnosticReport? _previousReport, _returnReport;
+  PracticeOptions? _returnOptions;
+  PracticeDrill? _drill;
+  late final _piano = PianoArrangement(score);
+  List<PianoNote> get piano =>
+      wait ? const [] : _piano.notes(options.piano.style, options.piano.track);
+  TempoFollower? _follower;
+  double _rate = 1, _attackRate = 1;
+  bool _changingRate = false;
+  bool get adaptive =>
+      !demo && !wait && options.adaptive && !options.track.melody;
+
+  void _resetFollower() {
+    _changingRate = false;
+    _rate = 1;
+    _attackRate = _rate;
+    _follower = adaptive
+        ? TempoFollower(notes, options.start, options.end, options.bpm)
+        : null;
+  }
+
+  Future<void> _adjustRate(double next) async {
+    final follower = _follower;
+    final ticket = revision;
+    _changingRate = true;
+    final ok = await tones.setScoreRate(next);
+    if (!mounted || revision != ticket || !live || follower != _follower) {
+      return;
+    }
+    _changingRate = false;
+    if (ok) {
+      setState(() => _rate = next);
+    } else {
+      setState(() {
+        _rate = 1;
+        _follower = null;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('设备暂时无法跟速，本轮按基准速度继续。')));
+    }
+  }
+
   late final PhrasePlan? _plan = PhrasePlan.forScore(score);
   PracticePhrase? get _phrase => _plan?.match(options.start, options.end);
   bool get _whole => options.start == 0 && options.end == notes.length - 1;
@@ -161,6 +206,8 @@ class _PracticeScreenState extends State<PracticeScreen>
     rest?.cancel();
     rest = null;
     heard = null;
+    _follower = null;
+    _rate = 1;
     releaseAudio();
   }
 
@@ -228,6 +275,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     final ticket = ++revision;
     setState(() {
       phase = _Phase.preparing;
+      _resetFollower();
       audioError = playerError = null;
       beat = target.startBeat;
       evidence.reset();
@@ -249,19 +297,22 @@ class _PracticeScreenState extends State<PracticeScreen>
     }
     if (!wait) {
       try {
-        await Future.wait([
-          tones.prepareScore(
-            score,
-            tempoBpm: options.bpm,
-            startIndex: options.start,
-            endIndex: options.end,
-            loop: options.loop,
-            expressive: demo && options.expressive,
-            includeMelody: melody,
-            includeMetronome: click,
-          ),
-          if (!demo && withCount) _countIn(ticket),
-        ]);
+        // Finish rendering before the first click. Cold-loading a piano
+        // track for a long import can outlast a four-beat count-in.
+        await tones.prepareScore(
+          score,
+          tempoBpm: options.bpm,
+          startIndex: options.start,
+          endIndex: options.end,
+          loop: options.loop,
+          expressive: demo && options.expressive,
+          includeMelody: melody,
+          includeMetronome: click,
+          piano: piano,
+          pianoVolume: options.piano.volume,
+        );
+        if (!valid(ticket)) return;
+        if (!demo && withCount) await _countIn(ticket);
       } catch (e) {
         if (valid(ticket)) {
           _pause();
@@ -303,7 +354,9 @@ class _PracticeScreenState extends State<PracticeScreen>
     startPositionMs: offsetMs,
     includeMelody: melody,
     includeMetronome: click,
-    volume: (melody || click) ? .82 : 0,
+    piano: piano,
+    pianoVolume: options.piano.volume,
+    volume: (melody || click || piano.isNotEmpty) ? .82 : 0,
   );
 
   Future<void> _countIn(int ticket) async {
@@ -326,7 +379,9 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (!demo) {
       evidence.finish(
         target,
-        target.durationBeats * 60000 / options.bpm,
+        target.durationBeats *
+            60000 /
+            (options.bpm * ((_attackRate + _rate) / 2)),
         wait: wait,
         complete: complete,
       );
@@ -336,6 +391,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   void _move(int i, {bool keepHeld = false}) {
     final old = target;
     index = i;
+    _attackRate = _rate;
     beat = target.startBeat;
     evidence.reset(keepHeld: keepHeld && old.midi == target.midi);
     heard = null;
@@ -358,6 +414,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       _finalizeNote();
       if (!demo) _recordRound();
       _clearRound(repeat: true);
+      _follower?.reset();
       _move(options.start);
       if (!demo) watch.start();
       setState(() {});
@@ -403,7 +460,16 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   @override
   void onPitch(NoteInfo? note) {
-    if (!live || demo || target.isRest) return;
+    if (!live || demo) return;
+    final nextRate = _follower?.observe(
+      pitch: note,
+      index: index,
+      beat: beat,
+      elapsedMs: watch.elapsedMicroseconds / 1000,
+      rate: _rate,
+    );
+    if (nextRate != null && !_changingRate) unawaited(_adjustRate(nextRate));
+    if (target.isRest) return;
     final value = note == null
         ? null
         : NoteConverter.evaluateAgainstTarget(note.frequency, target.midi);
@@ -461,6 +527,16 @@ class _PracticeScreenState extends State<PracticeScreen>
     }
     watch.stop();
     setState(() => phase = _Phase.preparing);
+    if (_follower != null) {
+      _follower!.reset();
+      if (_changingRate || _rate != 1) {
+        final ok = await tones.setScoreRate(1);
+        if (!valid(ticket)) return;
+        if (!ok) _follower = null;
+        _changingRate = false;
+        _attackRate = _rate = 1;
+      }
+    }
     if (tones.scorePlaying) {
       await tones.seekScore(Duration(milliseconds: offsetMs));
       if (!valid(ticket)) return;
@@ -511,6 +587,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       startIndex: options.start,
       endIndex: options.end,
       waitForPitch: wait,
+      adaptive: adaptive,
       tempoBpm: options.bpm,
       previous: _previousReport,
     );
@@ -534,6 +611,7 @@ class _PracticeScreenState extends State<PracticeScreen>
           stabilityScore: report.stabilityScore,
           gapCount: report.gapCount,
           waitForPitch: wait,
+          adaptive: adaptive,
           stageLevel: score.stageLevel,
           primaryWeakness: report.focusText,
           reviewStart: report.suggestedStartIndex,
@@ -560,13 +638,9 @@ class _PracticeScreenState extends State<PracticeScreen>
         _reset();
         _start();
       },
-      onPracticeTransition: (a, b) {
-        _returnReport = report;
-        options = options.section(a, b, options.bpm);
-        mode = PracticeMode.waitForPitch;
-        _reset();
-        _start();
-      },
+      onPracticeTransition: (a, b) => _practiceSegment(report, a, b),
+      onPracticeDrill: (drill) =>
+          _practiceSegment(report, drill.start, drill.end, drill),
       onReturnToPhrase: _returnReport == null
           ? null
           : () => _restoreSegment(play: true),
@@ -591,11 +665,26 @@ class _PracticeScreenState extends State<PracticeScreen>
     });
   }
 
+  void _practiceSegment(
+    PracticeDiagnosticReport report,
+    int a,
+    int b, [
+    PracticeDrill? drill,
+  ]) {
+    _returnReport = report;
+    _returnOptions = options;
+    _drill = drill;
+    options = options.section(a, b, options.bpm);
+    mode = PracticeMode.waitForPitch;
+    _reset();
+    _start();
+  }
+
   void _restoreSegment({bool play = false}) {
     final previous = _returnReport!;
     _previousReport = previous;
     _returnReport = null;
-    options = options.section(
+    options = (_returnOptions ?? options).section(
       previous.startIndex,
       previous.endIndex,
       previous.tempoBpm,
@@ -637,10 +726,27 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   Widget _rangeControl() {
     if (_returnReport != null) {
-      return TextButton.icon(
-        onPressed: _restoreSegment,
-        icon: const Icon(Icons.undo),
-        label: const Text('两音拆练 · 返回原段'),
+      final drill = _drill;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton.icon(
+            onPressed: _restoreSegment,
+            icon: const Icon(Icons.undo),
+            label: Text(drill == null ? '两音拆练 · 返回原段' : '专项练习 · 返回原段'),
+          ),
+          if (drill != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '${drill.focus.location} · ${drill.focus.noteName} · ${drill.tip}',
+                style: const TextStyle(
+                  color: Color(0xff824619),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+        ],
       );
     }
     return PhraseSelector(
@@ -663,7 +769,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     });
   }
 
-  Future<void> _settings() async {
+  Future<void> _settings({bool pianoFirst = false}) async {
     final resume = live;
     if (busy) _pause();
     final result = await editPractice(
@@ -674,11 +780,13 @@ class _PracticeScreenState extends State<PracticeScreen>
       canRecord: !demo,
       withTempo: !wait,
       withTracks: mode == PracticeMode.tempoFollow,
+      pianoFirst: pianoFirst,
     );
     if (!mounted) return;
     if (result != null) {
       final reset = result.start != options.start || result.end != options.end;
-      final changedSpeed = result.bpm != options.bpm;
+      final changedSpeed =
+          result.bpm != options.bpm || result.adaptive != options.adaptive;
       if (result.replay != options.replay) take.clear();
       setState(() {
         options = result;
@@ -705,6 +813,19 @@ class _PracticeScreenState extends State<PracticeScreen>
         const BackButton(),
         Expanded(child: title),
         if (wide) SizedBox(width: 272, child: _modes()),
+        if (!wait)
+          IconButton(
+            tooltip: '钢琴伴奏',
+            isSelected: options.piano.enabled,
+            style: IconButton.styleFrom(
+              backgroundColor: options.piano.enabled
+                  ? const Color(0xffdceee3)
+                  : null,
+            ),
+            icon: const Icon(Icons.piano_outlined),
+            selectedIcon: const Icon(Icons.piano),
+            onPressed: () => _settings(pianoFirst: true),
+          ),
         if (!wide)
           IconButton(
             tooltip: board ? '收起指板' : '查看指板',
@@ -925,10 +1046,13 @@ class _PracticeScreenState extends State<PracticeScreen>
       _Phase.ready when playerError != null => ('播放中断', playerError!),
       _Phase.ready when demo => (
         '听示范',
-        options.expressive ? '自然演奏 · 不开启麦克风' : '平稳示范 · 不开启麦克风',
+        '${options.expressive ? "自然演奏" : "平稳示范"}${options.piano.enabled ? " · ${options.piano.label}" : ""} · 不开启麦克风',
       ),
       _Phase.ready when wait => ('逐音练', '拉准后前进，同音之间稍停顿'),
-      _Phase.ready => ('准备跟练', '四拍预备 · ${options.track.label}'),
+      _Phase.ready => (
+        '准备跟练',
+        '四拍预备 · ${options.track.output(options.piano.enabled)}${adaptive ? " · 智能跟速" : ""}',
+      ),
       _Phase.playing when demo => ('示范播放中', '听音高，跟着光标读谱'),
       _Phase.playing when target.isRest => ('休止', '准备下一个音'),
       _Phase.playing when wait && evidence.waitingForRelease => (
@@ -1031,7 +1155,13 @@ class _PracticeScreenState extends State<PracticeScreen>
             onPressed: _settings,
             style: TextButton.styleFrom(padding: EdgeInsets.zero),
             child: FittedBox(
-              child: Text(wait ? '设置' : '${tempoLabel(options.bpm)} BPM'),
+              child: Text(
+                wait
+                    ? '设置'
+                    : adaptive && (live ? _follower != null : true)
+                    ? '跟速 ${(options.bpm * _rate).round()} BPM'
+                    : '${tempoLabel(options.bpm)} BPM',
+              ),
             ),
           ),
         ),
@@ -1158,7 +1288,10 @@ class _PracticeScreenState extends State<PracticeScreen>
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                _returnReport?.transition?.tip ??
+                                (_returnReport != null && _drill != null
+                                        ? _drill!.title
+                                        : null) ??
+                                    _returnReport?.transition?.tip ??
                                     _plan?.containing(index).cue ??
                                     score.teachingFocus,
                                 style: const TextStyle(height: 1.55),

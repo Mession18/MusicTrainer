@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cello_practice/core/audio/cello_bank.dart';
 import 'package:cello_practice/core/audio/score_wave.dart';
 import 'package:cello_practice/core/score/midi_parser.dart';
+import 'package:cello_practice/core/score/piano_arrangement.dart';
 import 'package:cello_practice/core/score/score_import.dart';
 import 'package:cello_practice/core/score/score_model.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -107,6 +108,102 @@ Int16List _audio(
 }
 
 void main() {
+  test(
+    'polyphonic backing keeps velocity and pedal; excludes both variants of the selected line',
+    () async {
+      final file = _file([
+        [0, 0xc0, 42, ..._note(50, duration: 4 * _q)],
+        [
+          0,
+          0xc0,
+          0,
+          0,
+          0xb0,
+          64,
+          127,
+          0,
+          0x90,
+          60,
+          96,
+          0,
+          0x90,
+          64,
+          61,
+          ..._delta(_q),
+          0x80,
+          60,
+          0,
+          0,
+          0x80,
+          64,
+          0,
+          ..._delta(_q),
+          0x90,
+          60,
+          48,
+          ..._delta(_q),
+          0x80,
+          60,
+          0,
+          ..._delta(_q),
+          0xb0,
+          64,
+          0,
+        ],
+        [0, 0xc0, 1, ..._note(36, duration: 2 * _q)],
+        [..._note(42, channel: 9)],
+      ]);
+      final src = await ScoreImport.read(file, 'song.mid');
+      final settings = PianoArrangement(src.parts.first.score!);
+      expect(settings.tracks, hasLength(2));
+      expect(settings.keyboards, hasLength(2));
+      final together = settings.notes(PianoStyle.original);
+      expect(together.map((n) => n.midi), unorderedEquals([36, 60, 64, 60]));
+      final right = settings.notes(PianoStyle.original, '1-0');
+      expect(right.map((n) => n.durationBeats), [4, 2, 2]);
+      expect(right.map((n) => n.velocity), [61 / 127, 96 / 127, 48 / 127]);
+      expect(right.last.startBeat, 2);
+      for (final p in src.parts.where((p) => p.key.startsWith('midi-1-'))) {
+        final alt = PianoArrangement(p.score!);
+        expect(alt.tracks.map((e) => e.key), ['0-0', '2-0']);
+        expect(alt.notes(PianoStyle.original).single.midi, 36);
+        expect(alt.notes(PianoStyle.original, '0-0').single.midi, 50);
+      }
+    },
+  );
+  test(
+    'format 0 backing follows separate channels even for a shared track',
+    () async {
+      final src = await _read([
+        0,
+        0xc0,
+        42,
+        0,
+        0xc1,
+        0,
+        0,
+        0x90,
+        50,
+        90,
+        0,
+        0x91,
+        57,
+        80,
+        ..._delta(_q),
+        0x80,
+        50,
+        0,
+        0,
+        0x81,
+        57,
+        0,
+      ]);
+      final backing = PianoArrangement(src.parts.first.score!);
+      expect(backing.defaultTrack, '0-1');
+      expect(backing.notes(PianoStyle.original).single.midi, 57);
+      expect(backing.notes(PianoStyle.off), isEmpty);
+    },
+  );
   test(
     'SMF 0 reads multi-byte deltas, running note-on/off and zero velocity',
     () async {

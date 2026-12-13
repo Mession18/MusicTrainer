@@ -54,6 +54,36 @@ double _rms(Int16List samples, int start, int duration) {
 }
 
 void main() {
+  test(
+    'rate changes target the playing file only, restore base speed after stop and completion',
+    () async {
+      final player = _FakePlayer();
+      final channel = PlaybackChannel(
+        createPlayer: () async => player,
+        onError: (e, s) => fail(e.toString()),
+      );
+      addTearDown(channel.dispose);
+      expect(await channel.changeRate(1.05), isFalse);
+      await channel.play(() async => File('a'), volume: 0, loop: true);
+      expect(await channel.changeRate(.83), isFalse);
+      expect(await channel.changeRate(.96), isTrue);
+      expect(player.rates, [.96]);
+      final pending = channel.changeRate(1.04);
+      await channel.stop();
+      expect(await pending, isFalse);
+      expect(player.rates, [.96, 1]);
+      await channel.play(() async => File('b'), volume: 0);
+      expect(await channel.changeRate(1.08), isTrue);
+      player.state = PlayerState.completed;
+      player.complete.add(null);
+      await channel.play(() async => File('c'), volume: 0);
+      expect(player.rates, [.96, 1, 1.08, 1]);
+      player.noRate = true;
+      expect(await channel.changeRate(1.02), isFalse);
+      expect(player.rates.last, 1);
+      expect(channel.playing, isTrue);
+    },
+  );
   final bank = CelloBank.decode(File(CelloBank.asset).readAsBytesSync());
   test('A–B cycles share continuous PCM and map back to the written beat', () {
     final score = _score([
@@ -457,6 +487,14 @@ class _FakePlayer implements AudioPlayer {
   final positions = StreamController<Duration>.broadcast(sync: true);
   final complete = StreamController<void>.broadcast(sync: true);
   final played = <String>[];
+  final rates = <double>[];
+  bool noRate = false;
+  @override
+  Future<void> setPlaybackRate(double value) async {
+    if (noRate && value != 1) throw UnsupportedError('rate');
+    rates.add(value);
+  }
+
   @override
   set positionUpdater(dynamic updater) {}
   @override

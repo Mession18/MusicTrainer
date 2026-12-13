@@ -1,6 +1,7 @@
 import '../audio/note_converter.dart';
 import '../cello/cello_constants.dart';
 import '../cello/fingerboard_mapper.dart';
+import 'piano_part.dart';
 
 enum ScoreClef {
   bass, // F clef (standard cello)
@@ -155,6 +156,7 @@ class MusicalScore {
   final List<String> tags;
   final String teachingFocus;
   final List<ScoreMeasure> measures;
+  final PianoSources pianoSources;
   final List<ScoreNote> allNotes;
 
   MusicalScore({
@@ -168,6 +170,7 @@ class MusicalScore {
     this.tags = const [],
     this.teachingFocus = '饱满运弓，音准与节奏自检',
     required this.measures,
+    this.pianoSources = const PianoSources(),
   }) : allNotes = measures.expand((m) => m.notes).toList();
 
   /// Start at the first bar with music, retaining its initial rests.

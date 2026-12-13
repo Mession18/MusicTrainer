@@ -13,6 +13,7 @@ class PracticeReportDialog extends StatefulWidget {
   final VoidCallback onRetry;
   final void Function(int, int)? onPracticeRange;
   final void Function(int, int)? onPracticeTransition;
+  final void Function(PracticeDrill)? onPracticeDrill;
   final VoidCallback? onReturnToPhrase;
   final void Function(int, int)? onRetestRange;
   final Future<void> Function()? onReplay;
@@ -25,6 +26,7 @@ class PracticeReportDialog extends StatefulWidget {
     required this.onRetry,
     this.onPracticeRange,
     this.onPracticeTransition,
+    this.onPracticeDrill,
     this.onReturnToPhrase,
     this.onRetestRange,
     this.onReplay,
@@ -38,6 +40,7 @@ class PracticeReportDialog extends StatefulWidget {
     required VoidCallback onRetry,
     void Function(int, int)? onPracticeRange,
     void Function(int, int)? onPracticeTransition,
+    void Function(PracticeDrill)? onPracticeDrill,
     VoidCallback? onReturnToPhrase,
     void Function(int, int)? onRetestRange,
     Future<void> Function()? onReplay,
@@ -52,6 +55,7 @@ class PracticeReportDialog extends StatefulWidget {
         onRetry: onRetry,
         onPracticeRange: onPracticeRange,
         onPracticeTransition: onPracticeTransition,
+        onPracticeDrill: onPracticeDrill,
         onReturnToPhrase: onReturnToPhrase,
         onRetestRange: onRetestRange,
         onReplay: onReplay,
@@ -143,7 +147,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
             )
           else ...[
             Text(
-              '速度  ${tempoLabel(before.tempoBpm)} → ${tempoLabel(r.tempoBpm)} BPM',
+              '${r.adaptive ? "基准速度" : "速度"}  ${tempoLabel(before.tempoBpm)} → ${tempoLabel(r.tempoBpm)} BPM',
             ),
             Text('音准率  ${before.accuracy}% → ${r.overallScore}%'),
           ],
@@ -249,6 +253,141 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     ),
   );
 
+  Future<void> _showIssues() async {
+    final report = widget.report;
+    final practice = widget.onPracticeDrill;
+    final drills = practice == null ? const <PracticeDrill>[] : report.drills;
+    final recommended = drills.map((d) => d.focus.index).toSet();
+    final remaining = report.noteIssues
+        .where((issue) => !recommended.contains(issue.index))
+        .toList();
+    final selected = await showModalBottomSheet<PracticeDrill>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xfff7f7f2),
+      constraints: BoxConstraints(
+        maxWidth: 540,
+        maxHeight: MediaQuery.sizeOf(context).height * .88,
+      ),
+      builder: (context) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 6, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '逐音反馈 · ${report.noteIssues.length} 处',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: _ink,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '返回报告',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                itemCount: drills.length + remaining.length,
+                itemBuilder: (context, i) {
+                  final drill = i < drills.length ? drills[i] : null;
+                  final issue = drill?.focus ?? remaining[i - drills.length];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (i == 0 && drills.isNotEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: Text('建议先练这些原谱片段。逐音练核对音高，节奏和时值回原段复测。'),
+                        ),
+                      if (i == drills.length && i > 0)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6, bottom: 4),
+                          child: Text(
+                            '其余反馈 · 按谱面顺序',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: drill == null
+                              ? Colors.white
+                              : const Color(0xffe5f0e9),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '${issue.location} · ${issue.noteName}',
+                              style: const TextStyle(
+                                color: _ink,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              issue.detail,
+                              style: const TextStyle(
+                                color: Color(0xff8a461a),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              drill?.tip ?? issue.tip,
+                              style: const TextStyle(height: 1.5),
+                            ),
+                            if (drill != null) ...[
+                              const SizedBox(height: 10),
+                              FilledButton(
+                                key: ValueKey(
+                                  'drill-${drill.start}-${drill.end}',
+                                ),
+                                onPressed: () => Navigator.pop(context, drill),
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  padding: const EdgeInsets.all(10),
+                                ),
+                                child: Text(
+                                  '逐音练习 · ${drill.title}',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || _closed || selected == null || practice == null) return;
+    _close();
+    practice(selected);
+  }
+
   Widget _transitionReview(TransitionReview transition) => Container(
     margin: const EdgeInsets.only(top: 10),
     padding: const EdgeInsets.all(12),
@@ -351,7 +490,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                             ),
                             if (!_guided && r.tempoBpm > 0)
                               Text(
-                                '跟节拍  ·  ${tempoLabel(r.tempoBpm)} BPM${changedTempo ? '（原速 ${tempoLabel(r.score.tempoBpm)}）' : ''}',
+                                '${r.adaptive ? "跟速 · 基准" : "跟节拍  · "} ${tempoLabel(r.tempoBpm)} BPM${changedTempo ? '（原速 ${tempoLabel(r.score.tempoBpm)}）' : ''}',
                                 style: const TextStyle(
                                   color: Color(0xffcae6d7),
                                 ),
@@ -473,6 +612,27 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: _ink,
+                                ),
+                              ),
+                            if (!_guided && r.noteIssues.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: FilledButton.tonalIcon(
+                                  onPressed: _showIssues,
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 48),
+                                    padding: const EdgeInsets.all(10),
+                                  ),
+                                  icon: const Icon(Icons.queue_music_rounded),
+                                  label: Text(
+                                    [
+                                      '逐音反馈 ${r.noteIssues.length} 处',
+                                      if (widget.onPracticeDrill != null &&
+                                          r.drills.isNotEmpty)
+                                        '专项练习 ${r.drills.length} 组',
+                                    ].join(' · '),
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
                               ),
                             if (r.transition case final transition?)

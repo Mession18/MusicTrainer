@@ -222,6 +222,7 @@ class PracticeHistoryScreen extends StatelessWidget {
           children: [
             Text(
               '$date  ·  ${_duration(r.durationSeconds)}'
+              '${r.adaptive ? "  ·  跟速基准" : ""}'
               '${r.tempoBpm != null && !r.waitForPitch ? "  ·  ${r.tempoBpm!.round()} BPM" : ""}',
               style: const TextStyle(fontSize: 13, color: Color(0xff496657)),
             ),

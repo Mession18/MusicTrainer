@@ -4,6 +4,8 @@ import '../cello/position_exercises.dart';
 import 'phrase_plan.dart';
 import 'score_model.dart';
 
+part 'practice_drill.dart';
+
 /// Performance statistics for an individual finger on the cello.
 class FingerStat {
   final CelloFinger finger;
@@ -106,10 +108,17 @@ class PracticeDiagnosticReport {
   final String? focusText;
   final String? focusTip;
   final TransitionReview? transition;
+
+  /// Immutable snapshots, in score order. The live score is reset on replay.
+  final List<NoteIssue> noteIssues;
+
+  /// Up to three non-overlapping excerpts of the original score.
+  final List<PracticeDrill> drills;
   final bool checkTuning;
   final int startIndex;
   final int endIndex;
   final bool waitForPitch;
+  final bool adaptive;
   final double tempoBpm;
   final PreviousPass? previousPass;
   // The player reuses ScoreNote objects. Copy values before it resets the
@@ -136,10 +145,13 @@ class PracticeDiagnosticReport {
     this.focusText,
     this.focusTip,
     this.transition,
+    this.noteIssues = const [],
+    this.drills = const [],
     this.checkTuning = false,
     this.startIndex = 0,
     this.endIndex = -1,
     this.waitForPitch = false,
+    this.adaptive = false,
     this.tempoBpm = 0,
     this.previousPass,
     this.results = const [],
@@ -183,9 +195,11 @@ bool _adjacent(ScoreNote a, ScoreNote b) =>
 class _SoundFeedback {
   int rhythmSamples = 0, onTime = 0;
   int stabilitySamples = 0, stabilityTotal = 0;
-  int gapSamples = 0, gaps = 0, longestMs = 0;
+  final gapBefore = <int, int>{};
+  int gapSamples = 0, longestMs = 0;
   int? longestAt, unsteadyAt;
-  int _lowest = 75;
+  static const stabilityThreshold = 75;
+  int _lowest = stabilityThreshold;
 
   int? get rhythmScore =>
       rhythmSamples < 2 ? null : (100 * onTime / rhythmSamples).round();
@@ -215,7 +229,7 @@ class _SoundFeedback {
         final gap = left.trailingMs + sound.leadingMs;
         gapSamples++;
         if (gap >= 200) {
-          gaps++;
+          gapBefore[i] = gap;
           if (gap > longestMs) {
             longestMs = gap;
             longestAt = i;
@@ -259,6 +273,10 @@ class PracticeDiagnosticEngine {
     bool joined(int i) {
       if (i < start || i + 1 > end) return false;
       final left = notes[i], right = notes[i + 1];
+      if (left.tiedFromPrevious ||
+          (i + 2 < notes.length && notes[i + 2].tiedFromPrevious)) {
+        return false;
+      }
       if (left.soundWindow != null &&
           right.soundWindow != null &&
           left.soundWindow!.segment != right.soundWindow!.segment) {
@@ -354,10 +372,12 @@ class PracticeDiagnosticEngine {
     int end,
     int total,
     bool wait,
+    bool adaptive,
   ) {
     if (previous == null ||
         previous.score.id != score.id ||
         previous.waitForPitch != wait ||
+        previous.adaptive != adaptive ||
         previous.startIndex > start ||
         previous.endIndex < end ||
         previous.results.length <= end - previous.startIndex ||
@@ -403,6 +423,7 @@ class PracticeDiagnosticEngine {
     int startIndex = 0,
     int? endIndex,
     bool waitForPitch = false,
+    bool adaptive = false,
     double? tempoBpm,
     PracticeDiagnosticReport? previous,
   }) {
@@ -511,6 +532,13 @@ class PracticeDiagnosticEngine {
       _ => '建议放慢速度',
     };
 
+    final issues = NoteIssue._collect(
+      score,
+      start,
+      end,
+      feedback,
+      guided: waitForPitch,
+    );
     int? a, b;
     String? focusText, focusTip;
     bool checkTuning = false;
@@ -540,52 +568,11 @@ class PracticeDiagnosticEngine {
         }
       }
       if (focus != null) {
-        final n = notes[focus];
-        final cents = n.detectedCents;
-        final bar = score.measures.firstWhere((m) => m.number == measure);
-        final beat = bar.beatNumberAt(n.startBeat);
-        final group = bar.notes
-            .where(
-              (other) =>
-                  !other.isRest && bar.beatNumberAt(other.startBeat) == beat,
-            )
-            .toList();
-        final ordinal = group.length > 1 ? '第 ${group.indexOf(n) + 1} 音' : '';
-        final where = '第 $measure 小节第 $beat 拍$ordinal · ${n.displayName}';
-        final time = waitForPitch ? null : n.timing;
-        final emphasizeTiming =
-            time != null &&
-            (time.short || time.late) &&
-            (cents?.abs() ?? 0) < 15;
-        if (n.evaluationStatus != PitchStatus.inTune && !emphasizeTiming) {
-          final high = n.evaluationStatus == PitchStatus.sharp;
-          final amount = cents != null && cents.isFinite && cents.abs() >= 1
-              ? ' ${cents.abs().round()} 音分'
-              : '';
-          focusText = '$where ${high ? '偏高' : '偏低'}$amount';
-          final fingering = n.recommendedFingering;
-          if (fingering?.finger == CelloFinger.open) {
-            checkTuning = true;
-            focusTip = '先核对琴弦，再用调音器检查 ${n.displayName} 空弦。';
-          } else if (fingering == null || (cents?.abs() ?? 0) > 65) {
-            focusTip = '先听参考音，核对用弦和音名，再单独拉准这个音。';
-          } else {
-            focusTip = '先听参考音，再试着将落指点向${high ? '弦枕' : '琴码'}微移。';
-          }
-        } else if (time != null && time.late) {
-          focusText = '$where 较晚听到琴声';
-          final offset =
-              (n.startBeat - bar.startBeat + bar.pickupOffset) / bar.beatStep -
-              (beat - 1);
-          focusTip = offset.abs() < .001
-              ? '先数两遍节拍，提前准备好弓，在第 $beat 拍起音。'
-              : '先拍出第 $beat 拍里的细分节奏，再按谱面位置起音。';
-        } else if (time != null && time.short) {
-          final beats = n.durationBeats / bar.beatStep;
-          final expected = beats.toStringAsFixed(beats % 1 == 0 ? 0 : 2);
-          final detected = (time.soundFraction * beats).toStringAsFixed(1);
-          focusText = '$where 长音偏短';
-          focusTip = '谱面 $expected 拍，约有 $detected 拍听到琴声。先数拍分配弓长，再拉足时值。';
+        final issue = issues.where((item) => item.index == focus).firstOrNull;
+        if (issue != null) {
+          focusText = '${issue.location} · ${issue.noteName} ${issue._primary}';
+          focusTip = issue.tip;
+          checkTuning = issue._checkTuning;
         }
       }
     }
@@ -606,14 +593,10 @@ class PracticeDiagnosticEngine {
       }
     } else if (focusText == null && feedback.unsteadyAt != null) {
       final i = feedback.unsteadyAt!;
-      final note = notes[i];
-      final bar = score.measures.firstWhere(
-        (m) => m.number == note.measureNumber,
-      );
+      final issue = issues.firstWhere((item) => item.index == i);
       a = b = i;
-      focusText =
-          '第 ${note.measureNumber} 小节第 ${bar.beatNumberAt(note.startBeat)} 拍 · ${note.displayName} 长音中段音高有起伏';
-      focusTip = '先不加揉弦，听参考音后慢拉，留意中段音高能否保持平稳。';
+      focusText = '${issue.location} · ${issue.noteName} ${issue._primary}';
+      focusTip = issue.tip;
     }
     final diagnostics = <SkillDiagnosticItem>[];
     for (final finger in [CelloFinger.fourth, CelloFinger.first]) {
@@ -675,10 +658,15 @@ class PracticeDiagnosticEngine {
       endIndex: end,
       tempoBpm: tempoBpm ?? score.tempoBpm,
       waitForPitch: waitForPitch,
+      adaptive: adaptive,
       previousPass: results.any((r) => r.status != null)
-          ? _compare(previous, score, start, end, total, waitForPitch)
+          ? _compare(previous, score, start, end, total, waitForPitch, adaptive)
           : null,
       results: List.unmodifiable(results),
+      noteIssues: waitForPitch ? const [] : issues,
+      drills: waitForPitch
+          ? const []
+          : PracticeDrill._plan(notes, issues, start, end),
       timedCount: timed,
       shortCount: short,
       lateCount: late,
@@ -686,7 +674,7 @@ class PracticeDiagnosticEngine {
       rhythmSamples: feedback.rhythmSamples,
       stabilityScore: feedback.stabilityScore,
       stabilitySamples: feedback.stabilitySamples,
-      gapCount: feedback.gapSamples == 0 ? null : feedback.gaps,
+      gapCount: feedback.gapSamples == 0 ? null : feedback.gapBefore.length,
       gapSamples: feedback.gapSamples,
       gapDetail: gapDetail,
       totalNotes: total,

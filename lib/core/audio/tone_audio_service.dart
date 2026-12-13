@@ -7,8 +7,10 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'cello_bank.dart';
+import 'piano_bank.dart';
 
 import '../cello/bowing_techniques.dart';
+import '../score/piano_part.dart';
 import '../score/score_model.dart';
 import 'audio_playback.dart';
 import 'note_converter.dart';
@@ -102,6 +104,7 @@ class ToneAudioService {
   }
 
   Future<CelloBank>? _loading;
+  Future<PianoBank>? _pianoLoading;
   Future<CelloBank> _instrument() => _loading ??= _loadBank();
 
   Future<CelloBank> _loadBank() async {
@@ -110,6 +113,16 @@ class ToneAudioService {
       return CelloBank.decode(Uint8List.sublistView(asset));
     } catch (_) {
       _loading = null;
+      rethrow;
+    }
+  }
+
+  Future<PianoBank> _loadPiano() async {
+    try {
+      final asset = await rootBundle.load(PianoBank.asset);
+      return PianoBank.decode(Uint8List.sublistView(asset));
+    } catch (_) {
+      _pianoLoading = null;
       rethrow;
     }
   }
@@ -297,6 +310,9 @@ class ToneAudioService {
   /// same renderer with bounded, streamed writes on a background isolate.
   static Uint8List generateScoreWav({
     CelloBank? cello,
+    PianoBank? pianoBank,
+    List<PianoNote> piano = const [],
+    double pianoVolume = .55,
     bool expressive = false,
     required MusicalScore score,
     double tempoBpm = 60.0,
@@ -309,6 +325,9 @@ class ToneAudioService {
     final wave = ScoreWave(
       score: score,
       cello: cello,
+      pianoBank: pianoBank,
+      piano: piano,
+      pianoVolume: pianoVolume,
       expressive: expressive,
       tempoBpm: tempoBpm,
       sampleRate: sampleRate,
@@ -331,12 +350,23 @@ class ToneAudioService {
     int? endIndex,
     bool loop,
     bool expressive,
+    List<PianoNote> piano,
+    double pianoVolume,
   ) async {
     if (score.allNotes.isEmpty) throw ArgumentError('无法播放空谱');
+    final backing = piano.isEmpty || !pianoVolume.isFinite || pianoVolume <= 0
+        ? null
+        : _PianoKey(piano, pianoVolume.clamp(0.0, 1.0));
     // Do not touch the sample asset for silent or click-only practice.
     final cello = includeMelody ? await _instrument() : null;
+    final keys = backing == null
+        ? null
+        : await (_pianoLoading ??= _loadPiano());
     final wave = ScoreWave(
       cello: cello,
+      pianoBank: keys,
+      piano: backing?.notes ?? const [],
+      pianoVolume: backing?.volume ?? 0,
       expressive: expressive,
       score: score,
       tempoBpm: tempoBpm,
@@ -358,6 +388,7 @@ class ToneAudioService {
       endIndex,
       loop,
       expressive,
+      backing,
     );
     return _scores.get(key, wave.chunks);
   }
@@ -373,6 +404,8 @@ class ToneAudioService {
     int? endIndex,
     bool loop = false,
     bool expressive = false,
+    List<PianoNote> piano = const [],
+    double pianoVolume = .55,
   }) async {
     await _scoreFile(
       score,
@@ -383,6 +416,8 @@ class ToneAudioService {
       endIndex,
       loop,
       expressive,
+      piano,
+      pianoVolume,
     );
   }
 
@@ -394,6 +429,8 @@ class ToneAudioService {
     int? endIndex,
     bool loop = false,
     bool expressive = false,
+    List<PianoNote> piano = const [],
+    double pianoVolume = .55,
     bool includeMelody = true,
     bool includeMetronome = false,
     double volume = 0.95,
@@ -410,6 +447,8 @@ class ToneAudioService {
         endIndex,
         loop,
         expressive,
+        piano,
+        pianoVolume,
       ),
       volume: volume,
       startMs: startPositionMs,
@@ -420,6 +459,7 @@ class ToneAudioService {
   Future<void> pauseScore() => _score.pause();
   Future<void> resumeScore() => _score.resume();
   Future<void> seekScore(Duration position) => _score.seek(position);
+  Future<bool> setScoreRate(double rate) => _score.changeRate(rate);
 
   Future<void> playMidiNote(
     int midi, {
@@ -539,5 +579,43 @@ class ToneAudioService {
       _completions.close(),
       _errors.close(),
     ]);
+  }
+}
+
+/// A new arrangement can be assembled for each count-in. Match by content,
+/// including dynamics, and snapshot mutable lists before any asynchronous I/O.
+class _PianoKey {
+  final List<PianoNote> notes;
+  final double volume;
+  _PianoKey(List<PianoNote> source, this.volume)
+    : notes = List.unmodifiable(source);
+
+  @override
+  late final int hashCode = Object.hash(
+    volume,
+    Object.hashAll(
+      notes.map(
+        (n) => Object.hash(n.midi, n.startBeat, n.durationBeats, n.velocity),
+      ),
+    ),
+  );
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! _PianoKey ||
+        other.volume != volume ||
+        other.notes.length != notes.length) {
+      return false;
+    }
+    for (var i = 0; i < notes.length; i++) {
+      final a = notes[i], b = other.notes[i];
+      if (a.midi != b.midi ||
+          a.startBeat != b.startBeat ||
+          a.durationBeats != b.durationBeats ||
+          a.velocity != b.velocity) {
+        return false;
+      }
+    }
+    return true;
   }
 }

@@ -2,9 +2,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../score/phrase_plan.dart';
+import '../score/piano_part.dart';
 import '../score/score_model.dart';
 import 'note_converter.dart';
 import 'cello_bank.dart';
+import 'piano_bank.dart';
 
 const scoreSampleRate = 22050;
 
@@ -32,6 +34,9 @@ class ScoreWave {
     required this.includeMelody,
     required this.includeMetronome,
     this.cello,
+    this.pianoBank,
+    this.piano = const [],
+    this.pianoVolume = .55,
     this.expressive = false,
     this.startIndex = 0,
     this.endIndex,
@@ -43,6 +48,9 @@ class ScoreWave {
 
   final MusicalScore score;
   final CelloBank? cello;
+  final PianoBank? pianoBank;
+  final List<PianoNote> piano;
+  final double pianoVolume;
   final bool expressive;
   final double tempoBpm;
   final bool includeMelody;
@@ -189,6 +197,17 @@ class ScoreWave {
       connected = slur;
       fadeIn = same ? (tail * .78).round() : tail;
     }
+    PianoTrack? accompaniment;
+    if (piano.isNotEmpty && pianoVolume.isFinite && pianoVolume > 0) {
+      if (pianoBank == null) throw ArgumentError('缺少钢琴音源');
+      accompaniment = pianoBank!.sequence(
+        notes: piano,
+        sample: (beat) => _sample(beat - origin),
+        rate: sampleRate,
+        end: end,
+        volume: pianoVolume.clamp(0.0, 1.0),
+      );
+    }
     if (includeMetronome) {
       for (final measure in score.measures) {
         for (final beat in measure.clickBeats) {
@@ -233,7 +252,7 @@ class ScoreWave {
     for (int base = 0; base < samples; base += block) {
       final count = math.min(block, samples - base);
       final pcm = ByteData(count * 2);
-      if (events.isNotEmpty) {
+      if (events.isNotEmpty || accompaniment != null) {
         final mix = Float32List(count);
         while (first < events.length && events[first].end <= base) {
           first++;
@@ -255,6 +274,9 @@ class ScoreWave {
             phrase++;
           }
         }
+        // The recorded grand already has room ambience. Keep it out of the
+        // cello's reverb and of the cello's phrase/rest envelope.
+        accompaniment?.mix(mix, base);
         if (includeMetronome) {
           for (
             int j = first;

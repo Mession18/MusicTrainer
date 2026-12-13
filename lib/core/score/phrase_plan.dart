@@ -73,8 +73,10 @@ class PhrasePlan {
     final marks = <BowMark>[];
     var direction = pickup > 0 ? BowMark.up : BowMark.down;
     final starts = sections.map((s) => s.start).toSet();
+    final bowings = _barBowings[score.id];
     for (final m in measures) {
-      for (final n in m.notes) {
+      final attacks = bowings?[m.number];
+      for (final (index, n) in m.notes.indexed) {
         final i = marks.length;
         if (n.isRest) {
           marks.add(BowMark.rest);
@@ -88,7 +90,7 @@ class PhrasePlan {
         final carry =
             i > 0 &&
             !starts.contains(i) &&
-            _join(lesson.$1, m, notes[i - 1], n);
+            _join(lesson.$1, m, notes[i - 1], n, attacks?.contains(index + 1));
         if (carry) {
           marks.add(BowMark.carry);
         } else {
@@ -100,7 +102,13 @@ class PhrasePlan {
     return PhrasePlan._(List.unmodifiable(sections), List.unmodifiable(marks));
   }
 
-  static bool _join(_Stroke style, ScoreMeasure m, ScoreNote a, ScoreNote b) {
+  static bool _join(
+    _Stroke style,
+    ScoreMeasure m,
+    ScoreNote a,
+    ScoreNote b,
+    bool? startsBow,
+  ) {
     if (style == _Stroke.separate ||
         a.measureNumber != b.measureNumber ||
         a.isRest ||
@@ -108,6 +116,7 @@ class PhrasePlan {
         (a.startBeat + a.durationBeats - b.startBeat).abs() > 1e-7) {
       return false;
     }
+    if (startsBow != null) return !startsBow;
     final size = switch (style) {
       _Stroke.compound => 1.5,
       _Stroke.longPairs => 2.0,
@@ -140,7 +149,34 @@ enum _Stroke { separate, pairs, longPairs, compound }
 
 // A piece can start on the beat but have a later pickup. Count back in
 // quarter notes from the end of the indicated bar, just for this phrase.
-const _innerPickups = {('cp_skip', 4): .5};
+const _innerPickups = {('cp_skip', 4): .5, ('study_1007a', 16): 1.5};
+
+// In these bars only, give each new stroke's one-based note number.
+// Split leaps that skip a string, or free the left hand to change position.
+// Mandatory breaks at rests, repeated pitches and phrase boundaries still win.
+const _barBowings = <String, Map<int, Set<int>>>{
+  'cp_sonata': {
+    3: {1, 3, 4, 5, 6, 7}, // C–E and D–B around the shift on A
+    4: {1, 3}, // E–D together, then two beats on G before the descent
+  },
+  'study_1007a': {
+    3: {1, 3, 5, 6},
+    12: {1, 2, 3, 5}, // low A to high D
+    14: {1, 3, 4, 5}, // open G to open A
+    15: {1, 3, 5, 6},
+    16: {1, 2}, // after low E, one up-bow for the three-note pickup
+    22: {1, 3, 5, 6},
+    23: {1, 2, 3, 5, 6},
+  },
+  'study_1007b': {
+    8: {1, 2, 3}, // low D to G, then a sustained F sharp
+    14: {1, 2, 3, 5, 6},
+    15: {1, 2, 3, 4, 5},
+    17: {1, 3, 4, 5},
+    18: {1, 3, 4, 5},
+    23: {1, 2, 3, 5}, // G string to A, skipping D
+  },
+};
 
 // Each number is the last printed measure touched by the phrase. A weak
 // pickup may therefore share its printed measure with the preceding phrase.
@@ -209,7 +245,7 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
   ),
   'open_strings_warmup': (
     _Stroke.separate,
-    [(4, '四根弦，每音四拍'), (7, '逐弦返回，收住低音 C')],
+    [(4, '从 C 到 A，每弦四拍，第四拍留一点弓'), (7, '每弦两拍往回走，低音 C 换弓再拉四拍')],
   ),
   'twinkle_little_star': (
     _Stroke.separate,
@@ -416,5 +452,44 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
   'study_duet': (
     _Stroke.pairs,
     [(4, '空弦 G 问，四指 G 高八度回应，短音两颗一弓'), (8, '借空弦 A 移到二把，二、一、二指收尾')],
+  ),
+  'cp_sonata': (
+    _Stroke.pairs,
+    [
+      (2, '两小节都在第二拍连弓，先连 E、G，再连 F、空弦 A'),
+      (4, '高音 C 后换弓，A 弦三把用三、一指拉 E、D'),
+      (6, '从高音 C 连到 G，再连 E、低音 C，听清八度'),
+      (8, '四个短音分两弓，下弓拉 C 三拍后休止一拍'),
+    ],
+  ),
+  'cp_answer': (
+    _Stroke.longPairs,
+    [(4, '下弓连空弦 G 和三指 B，第二小节听三指升 F'), (8, '同样的弓向，改用二指拉降 B 和 F，长 G 数三拍')],
+  ),
+  'study_1007a': (
+    _Stroke.pairs,
+    [
+      (4, '空弦 G、D 下弓连起，第三拍一弓拉 A、B、C'),
+      (8, '第 7 小节升 F、G、A 一弓，下一小节三根弦各一弓'),
+      (12, '第 11 小节二把连升 G、A，低音 A 跳高音 D 换弓'),
+      (16, '半把连升 D、升 F，第 14 小节空弦 G 和 A 分弓'),
+      (20, '低音 E 后上弓连 E、D、C，下弓落在三指 B'),
+      (24, '第 22 小节换弓上三把，三指 E 回一指 D，长 G 数三拍'),
+    ],
+  ),
+  'study_1007b': (
+    _Stroke.pairs,
+    [
+      (4, '半把一指降 B 连空弦 A，换到 D 弦用一指拉降 E'),
+      (8, '再唱开头，第 8 小节低音 D 和 G 分弓，升 F 留两拍'),
+      (12, '二把三指降 E 连二指 D，回半把连三指 C、一指降 B'),
+      (16, '第 15 小节降 E、D 分弓，回半把从降 B 接三指 F'),
+      (20, '第 17 小节换弓到二把三指降 A，二指 G 连回一把 F'),
+      (24, '第 23 小节低音 C 和高音降 B 分弓，末音空弦 G 拉三拍'),
+    ],
+  ),
+  'study_lament': (
+    _Stroke.longPairs,
+    [(4, '两拍的 G 接一拍 F，第三小节附点 C 连降 B'), (8, '第 7 小节留在 G 弦二把，四、二指连弓，换弓再按四指')],
   ),
 };

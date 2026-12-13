@@ -27,6 +27,7 @@ class PlaybackChannel {
   int? _active;
   bool _seeking = false;
   bool _looping = false;
+  bool _rateChanged = false;
   bool _disposed = false;
 
   PlayerState get state => _player?.state ?? PlayerState.stopped;
@@ -44,6 +45,7 @@ class PlaybackChannel {
         final failed = _player;
         _player = null;
         _looping = false;
+        _rateChanged = false;
         _active = null;
         if (version == _version) onError(e, stack);
         if (failed != null) {
@@ -127,6 +129,35 @@ class PlaybackChannel {
     if (player.state != PlayerState.stopped || player.source != null) {
       await player.stop();
     }
+    // The Android wrapper retains its rate across files. Reset only after
+    // stopping: changing speed on a prepared player can start playback.
+    if (_rateChanged) {
+      _rateChanged = false;
+      await player.setPlaybackRate(1);
+    }
+  }
+
+  Future<bool> changeRate(double rate) async {
+    if (!playing || !rate.isFinite || rate < .85 || rate > 1.15) return false;
+    final version = _version;
+    var applied = false;
+    final ok = await _run(version, () async {
+      final player = _player;
+      if (!playing || player == null || _seeking) return;
+      try {
+        _rateChanged = true;
+        await player.setPlaybackRate(rate);
+        _rateChanged = rate != 1;
+        applied = true;
+      } catch (_) {
+        // Unsupported speed control should leave the score at its base
+        // tempo. If restoring also fails, the normal channel error path
+        // releases the player rather than reusing an unknown transport.
+        await player.setPlaybackRate(1);
+        _rateChanged = false;
+      }
+    });
+    return ok && applied;
   }
 
   Future<bool> play(

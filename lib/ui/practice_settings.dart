@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import '../core/score/score_model.dart';
+import '../core/score/piano_arrangement.dart';
+import 'piano_controls.dart';
 
 enum CelloTrackMode {
   metronomeOnly('仅节拍器'),
@@ -12,6 +14,14 @@ enum CelloTrackMode {
   const CelloTrackMode(this.label);
   bool get melody => this == full || this == melodyOnly;
   bool get metronome => this == full || this == metronomeOnly;
+  String output(bool piano) => !piano
+      ? label
+      : switch (this) {
+          solo => '仅钢琴',
+          metronomeOnly => '钢琴与节拍',
+          melodyOnly => '钢琴与大提琴',
+          full => '钢琴、大提琴与节拍',
+        };
 }
 
 class PracticeOptions {
@@ -19,6 +29,8 @@ class PracticeOptions {
   final int start, end;
   final bool loop, hand, replay, trajectory, expressive;
   final CelloTrackMode track;
+  final PianoMix piano;
+  final bool adaptive;
   const PracticeOptions({
     required this.bpm,
     required this.start,
@@ -29,6 +41,8 @@ class PracticeOptions {
     this.trajectory = false,
     this.expressive = true,
     this.track = CelloTrackMode.metronomeOnly,
+    this.piano = const PianoMix(),
+    this.adaptive = false,
   });
   PracticeOptions section(
     int from,
@@ -41,6 +55,8 @@ class PracticeOptions {
     end: to,
     loop: repeat,
     track: track,
+    piano: piano,
+    adaptive: adaptive,
     replay: replay,
     hand: hand,
     trajectory: trajectory,
@@ -60,10 +76,20 @@ Future<PracticeOptions?> editPractice(
   required bool canRecord,
   required bool withTempo,
   required bool withTracks,
+  bool pianoFirst = false,
 }) {
   var bpm = options.bpm;
   var start = options.start, end = options.end;
   var track = options.track;
+  var piano = options.piano;
+  var adaptive = options.adaptive;
+  final parts = PianoArrangement(score);
+  Widget pianoSection(StateSetter update) => PianoControls(
+    parts: parts,
+    mix: piano,
+    practice: withTracks,
+    onChanged: (mix) => update(() => piano = mix),
+  );
   var expressive = options.expressive;
   var loop = options.loop,
       hand = options.hand,
@@ -86,6 +112,7 @@ Future<PracticeOptions?> editPractice(
                 child: ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   children: [
+                    if (pianoFirst && withTempo) pianoSection(update),
                     if (!canRecord) ...[
                       const Text(
                         '示范音色',
@@ -165,6 +192,7 @@ Future<PracticeOptions?> editPractice(
                       ),
                       const Divider(height: 22),
                     ],
+                    if (!pianoFirst && withTempo) pianoSection(update),
                     if (withTracks) ...[
                       DropdownButtonFormField<CelloTrackMode>(
                         initialValue: track,
@@ -175,9 +203,19 @@ Future<PracticeOptions?> editPractice(
                         ),
                         items: [
                           for (final t in CelloTrackMode.values)
-                            DropdownMenuItem(value: t, child: Text(t.label)),
+                            DropdownMenuItem(
+                              value: t,
+                              child: Text(
+                                t.output(piano.enabled),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                         ],
-                        onChanged: (value) => update(() => track = value!),
+                        onChanged: (value) => update(() {
+                          track = value!;
+                          if (track.melody) adaptive = false;
+                        }),
                       ),
                       if (track.melody)
                         const Padding(
@@ -185,6 +223,20 @@ Future<PracticeOptions?> editPractice(
                           child: Text(
                             '请戴耳机，避免伴音被识别为自己的演奏。',
                             style: TextStyle(color: Color(0xff9a411c)),
+                          ),
+                        ),
+                      if (defaultTargetPlatform == TargetPlatform.android)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('智能跟速'),
+                          value: adaptive,
+                          onChanged: track.melody
+                              ? null
+                              : (v) => update(() => adaptive = v),
+                          subtitle: Text(
+                            track.melody
+                                ? '先关闭大提琴伴音，避免把示范当成你的演奏。'
+                                : '连续换音后，伴奏和谱面随你调整，最多 ±15%。',
                           ),
                         ),
                     ],
@@ -285,6 +337,8 @@ Future<PracticeOptions?> editPractice(
                         loop: loop,
                         hand: hand,
                         track: track,
+                        piano: piano,
+                        adaptive: adaptive,
                         replay: replay,
                         trajectory: trajectory,
                         expressive: expressive,

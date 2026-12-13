@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'import_part.dart';
+import 'piano_part.dart';
 import 'score_model.dart';
 
 const _bad = FormatException('MIDI 数据不完整或格式不正确，请重新导出标准 MIDI 文件。');
@@ -46,25 +47,62 @@ class _Reader {
   }
 }
 
-typedef _Event = ({int start, int end, int pitch});
+typedef _Event = ({int start, int end, int pitch, int velocity, bool pedal});
 typedef _Meter = ({int top, int bottom});
 
 class _Line {
   final int track, channel;
-  final active = <int, Queue<int>>{};
+  final active = <int, Queue<(int, int)>>{};
+  final dampers = SplayTreeMap<int, bool>();
+  String get key => '$track-$channel';
   final events = <_Event>[];
   int? program;
   _Line(this.track, this.channel);
 
-  void press(int note, int time) {
-    (active[note] ??= Queue<int>()).addLast(time);
+  void press(int note, int time, int velocity) {
+    (active[note] ??= Queue<(int, int)>()).addLast((time, velocity));
   }
 
-  void release(int note, int time) {
+  void release(int note, int time, bool pedal) {
     final onsets = active[note];
     if (onsets == null || onsets.isEmpty) return;
-    final start = onsets.removeFirst();
-    if (time > start) events.add((start: start, end: time, pitch: note));
+    final (start, velocity) = onsets.removeFirst();
+    if (time > start) {
+      events.add((
+        start: start,
+        end: time,
+        pitch: note,
+        velocity: velocity,
+        pedal: pedal,
+      ));
+    }
+  }
+
+  // Keep chord members, velocities and damper tails only in the backing
+  // track. Re-striking the same key terminates its previous resonance.
+  List<PianoNote> backing(int division) {
+    final output = <PianoNote>[];
+    final next = <int, int>{};
+    for (final event in events.reversed) {
+      if (event.pitch < 21 || event.pitch > 108) continue;
+      var stop = event.end;
+      if (event.pedal) {
+        stop = dampers.firstKeyAfter(stop - 1) ?? stop;
+      }
+      stop = math.min(stop, next[event.pitch] ?? stop);
+      next[event.pitch] = event.start;
+      if (stop > event.start) {
+        output.add(
+          PianoNote(
+            event.pitch,
+            event.start / division,
+            (stop - event.start) / division,
+            velocity: event.velocity / 127,
+          ),
+        );
+      }
+    }
+    return output.reversed.toList(growable: false);
   }
 }
 
@@ -82,6 +120,7 @@ class MidiParser {
   late int _format;
   late String _title;
   final _bends = <(int, int)>{};
+  final _backing = <PianoPart>[];
   int _expanded = 0;
 
   MidiParser._();
@@ -142,6 +181,22 @@ class MidiParser {
             ? a.start.compareTo(b.start)
             : b.pitch.compareTo(a.pitch),
       );
+      final accompaniment = line.backing(_division);
+      if (accompaniment.isNotEmpty) {
+        _backing.add(
+          PianoPart(
+            line.key,
+            label,
+            accompaniment,
+            keyboard:
+                (line.program != null && line.program! <= 7) ||
+                RegExp(
+                  r'piano|钢琴|klavier|pianoforte',
+                  caseSensitive: false,
+                ).hasMatch(label),
+          ),
+        );
+      }
       // Tiny overlaps are common when a sequencer humanises note lengths.
       final tolerance = (_division / 32).round();
       final poly = Iterable<int>.generate(events.length - 1, (i) => i + 1).any(
@@ -173,6 +228,7 @@ class MidiParser {
     var tick = 0;
     int? running;
     final programs = <int, int>{};
+    final pedals = <int>{};
     while (r.remaining > 0) {
       if (++_eventCount > 250000) throw _tooLong;
       tick += r.delta();
@@ -220,18 +276,29 @@ class MidiParser {
       final b = kind == 12 || kind == 13 ? 0 : r.value();
       if (kind == 12) programs[channel] = a;
       if (kind == 14 && (a != 0 || b != 64)) _bends.add((index, channel));
-      if (channel == 9 || (kind != 8 && kind != 9)) continue;
+      if (channel == 9) continue;
       final key = (index, channel);
+      if (kind == 11 && a == 64) {
+        if (b >= 64) {
+          pedals.add(channel);
+        } else if (pedals.remove(channel)) {
+          _lines[key]?.dampers[tick] = true;
+        }
+      }
+      if (kind != 8 && kind != 9) continue;
       if (kind == 9 && b != 0) {
         if (++_noteCount > 50000) throw _tooLong;
         final line = _lines.putIfAbsent(
           key,
           () => _Line(index, channel)..program = programs[channel],
         );
-        line.press(a, tick);
+        line.press(a, tick, b);
       } else {
-        _lines[key]?.release(a, tick);
+        _lines[key]?.release(a, tick, pedals.contains(channel));
       }
+    }
+    for (final channel in pedals) {
+      _lines[(index, channel)]?.dampers[tick] = true;
     }
   }
 
@@ -264,6 +331,8 @@ class MidiParser {
             start: previous.start,
             end: event.start,
             pitch: previous.pitch,
+            velocity: previous.velocity,
+            pedal: previous.pedal,
           );
         }
       }
@@ -413,6 +482,7 @@ class MidiParser {
             ? '未标调号'
             : signatureName(signature.fifths, signature.minor) ?? '未标调号',
         measures: bars,
+        pianoSources: PianoSources(_backing, line.key),
         tags: ['MIDI', ?title],
         teachingFocus: notice ?? '先听音轨旋律，再按小节跟练。弧线连接的同音请保持琴声。',
       ),

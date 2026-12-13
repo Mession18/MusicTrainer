@@ -24,6 +24,7 @@ class PracticeRecord {
   final int accuracy;
   final int? rhythmScore, stabilityScore, gapCount;
   final bool waitForPitch;
+  final bool adaptive;
   final int recognizedNotes;
   bool get complete => totalNotes > 0 && recognizedNotes == totalNotes;
   final String stageLevel;
@@ -47,6 +48,7 @@ class PracticeRecord {
     this.stabilityScore,
     this.gapCount,
     this.waitForPitch = false,
+    this.adaptive = false,
     required this.stageLevel,
     this.primaryWeakness,
     this.reviewStart,
@@ -72,6 +74,7 @@ class PracticeRecord {
     'stabilityScore': stabilityScore,
     'gapCount': gapCount,
     'waitForPitch': waitForPitch,
+    'adaptive': adaptive,
     'stageLevel': stageLevel,
     'primaryWeakness': primaryWeakness,
     'reviewStart': reviewStart,
@@ -96,6 +99,7 @@ class PracticeRecord {
     stabilityScore: json['stabilityScore'] as int?,
     gapCount: json['gapCount'] as int?,
     waitForPitch: json['waitForPitch'] as bool? ?? false,
+    adaptive: json['adaptive'] as bool? ?? false,
     stageLevel: json['stageLevel'] as String? ?? '初级进阶',
     primaryWeakness: json['primaryWeakness'] as String?,
     reviewStart: json['reviewStart'] as int?,
@@ -346,6 +350,7 @@ class PracticeHistoryManager {
     tags: s.tags,
     teachingFocus: s.teachingFocus,
     measures: s.measures,
+    pianoSources: s.pianoSources,
   );
 
   Future<MusicalScore> importScore(

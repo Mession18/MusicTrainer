@@ -308,9 +308,13 @@ abstract final class CompanionScores {
       '古典奏鸣曲准备 · 和弦展开',
       'C Major',
       76,
-      '先拉出每小节的首音。第 5 小节从高音 C 回落，跳到低音前用左手提前找好落点。',
+      '先只拉第一、三拍，听 C 到高音 C、D 到高音 D。加回第二拍的两个短音时，第三拍仍要准时到。第 3 小节从高音 C 换弓到三把，三指 E、一指 D 分弓，再回一把一指 B。',
       'C3 E3e G3e C4 G3 | D3 F3e A3e D4 A3 | E3e G3e C4e E4e D4e B3e G3e F3e | E3 D3 G2h |'
           'C4e G3e E3e C3e A2 C3 | F3e A3e C4e A3e D3 F3 | G3e F3e E3e D3e C3 B2 | C3h. R',
+      notePositions: const {
+        (3, 4): CelloPosition.third,
+        (3, 5): CelloPosition.third,
+      },
     ),
     StudyNotation.score(
       4,
@@ -318,7 +322,7 @@ abstract final class CompanionScores {
       '两种色彩 · 大调与小调',
       'G Major',
       66,
-      '开头两句只改动几个音。先听 B 与降 B 的区别，手指换位后再比较升 F 与 F。',
+      '两个四小节都以下弓起，前两拍一弓。先比较 G 弦三指 B 与二指降 B，再比较 D 弦三指升 F 与二指 F。听到第四小节的休止，先默数一拍再起。',
       'G2 B2 D3 | G3 F#3 D3 | C3 A2 B2 | G2h R |'
           'G2 Bb2 D3 | G3 F3 D3 | Eb3 D3 Bb2 | G2h.',
       meter: 3,
