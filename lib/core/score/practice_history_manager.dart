@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../instruments/instrument.dart';
 import '../instruments/lessons.dart';
+import '../instruments/string_scales.dart';
 import 'score_import.dart';
 import 'import_part.dart';
 import 'companion_scores.dart';
@@ -204,8 +205,12 @@ class PracticeHistoryManager {
       if (_builtIns[edition.baseId] case final MusicalScore base)
         edition.id: edition.build(base),
   };
+  late final _scales = {
+    for (final scale in stringScales(instrument)) scale.score.id: scale.score,
+  };
+  Iterable<MusicalScore> get scales => _scales.values;
   MusicalScore? findScore(String id) =>
-      _imports[id] ?? _builtIns[id] ?? _tripletEditions[id];
+      _imports[id] ?? _builtIns[id] ?? _tripletEditions[id] ?? _scales[id];
 
   // Associate each study with a local, content-addressed score. Several
   // studies may use the same drill, so their checklists are keyed separately.

@@ -24,6 +24,9 @@ class PianoSources {
   final List<PianoPart> _parts;
   final String? _melody;
   const PianoSources([this._parts = const [], this._melody]);
+  // The original track (including chords) can be practised on keys.
+  // Keep it excluded from its own backing tracks.
+  PianoPart? get original => _parts.where((p) => p.key == _melody).firstOrNull;
   Iterable<PianoPart> get available => _parts.where((p) => p.key != _melody);
   Iterable<PianoPart> get keyboard => available.where((p) => p.keyboard);
 }

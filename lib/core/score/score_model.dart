@@ -65,6 +65,9 @@ class ScoreNote {
   final ScoreClef clef;
   final String? accidental; // '#', 'b', null
   final CelloFingering? recommendedFingering;
+  // Optional lesson instructions. The same pitch can use a different
+  // string or finger at a different place in the phrase.
+  final int? studioString, pianoFinger;
 
   // Runtime evaluation fields during practice
   PitchStatus? evaluationStatus;
@@ -93,6 +96,8 @@ class ScoreNote {
     required this.startBeat,
     required this.measureNumber,
     this.isRest = false,
+    this.studioString,
+    this.pianoFinger,
     this.tiedFromPrevious = false,
     this.expression = const NoteExpression(),
     bool celloFingering = true,
@@ -144,6 +149,8 @@ class ScoreNote {
     clef: clef ?? this.clef,
     accidental: accidental,
     fingering: recommendedFingering,
+    studioString: studioString,
+    pianoFinger: pianoFinger,
     celloFingering: celloFingering,
   );
 

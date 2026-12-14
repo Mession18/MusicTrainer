@@ -713,8 +713,13 @@ class ScoreCanvasPainter extends CustomPainter {
       );
     }
     if (!note.isRest && score.instrument != Instrument.cello) {
-      final place = score.instrument.placement(note.midi);
-      final text = place == null
+      final place = score.instrument.placement(
+        note.midi,
+        preferredString: note.studioString,
+      );
+      final text = note.pianoFinger != null
+          ? '${note.clef == ScoreClef.bass ? "左" : "右"} · ${note.pianoFinger} 指'
+          : place == null
           ? (score.instrument.isKeyboard
                 ? score.instrument.guide(note.midi).split(' · ').last
                 : '高把位')
@@ -1051,6 +1056,61 @@ class ScoreCanvasPainter extends CustomPainter {
 
     final totalDiatonicSteps = (octave - 3) * 7 + (noteLetterStep - 1);
     return totalDiatonicSteps;
+  }
+
+  /// The two lesson staves share a quarter-note axis. A sustained bass
+  /// note must not push later right-hand attacks out of alignment.
+  void drawHandBar(Canvas canvas, ScoreMeasure bar, double width) {
+    final paint = Paint()
+      ..color = const Color(0xff9caea5)
+      ..strokeWidth = 1.05;
+    for (int j = 0; j < 5; j++) {
+      final y = staffTop + j * lineSpacing;
+      canvas.drawLine(Offset(0, y), Offset(width, y), paint);
+    }
+    for (final x in [0.0, width]) {
+      canvas.drawLine(
+        Offset(x, staffTop),
+        Offset(x, staffTop + lineSpacing * 4),
+        paint,
+      );
+    }
+    _drawClef(canvas, 7, staffTop, bar.clef);
+    _musicLabel(canvas, '${bar.timeSignatureNumerator}', 47, staffTop + 12, 18);
+    _musicLabel(
+      canvas,
+      '${bar.timeSignatureDenominator}',
+      47,
+      staffTop + 36,
+      18,
+    );
+    final layout = _layouts[score] ??= _StaffIndex(score);
+    final start = score.allNotes.indexOf(bar.notes.first);
+    for (final (local, n) in bar.notes.indexed) {
+      final i = start + local;
+      final x =
+          80 +
+          (n.startBeat - bar.startBeat) /
+              bar.actualDurationBeats *
+              (width - 88);
+      if (n.isRest) {
+        _drawRest(canvas, x, _ink(n, i), n.writtenBeats);
+      } else {
+        _drawNote(canvas, n, x, i, layout.naturals[i], 1);
+        if (n.pianoFinger != null) {
+          _musicLabel(
+            canvas,
+            '${n.pianoFinger}',
+            x,
+            staffTop - 30,
+            14,
+            color: bar.clef == ScoreClef.bass
+                ? const Color(0xff9f5422)
+                : _bowInk,
+          );
+        }
+      }
+    }
   }
 
   void _drawNote(

@@ -92,36 +92,31 @@ class DailyPlan {
         s.allNotes.length - 1,
         s.tempoBpm,
       );
-      final warm = studio.first;
-      final practice = studio
-          .skip(studio.length > 2 ? 2 : 1)
-          .firstWhere(
-            (s) => !prior.any(lesson(s, '')._coveredBy),
-            orElse: () => studio.last,
-          );
-      final recent = prior
-          .where(
-            (r) =>
-                findScore(r.scoreId) != null &&
-                (r.accuracy < 90 || r.reviewStart != null),
-          )
-          .firstOrNull;
-      DailyTask? review;
-      if (recent != null) {
-        final s = findScore(recent.scoreId)!;
-        final ok = _valid(s, recent.reviewStart, recent.reviewEnd);
-        review = DailyTask(
-          '难点慢练',
-          recent.primaryWeakness ?? '先唱出音名，再用慢速跟拍。',
-          s,
-          ok ? recent.reviewStart! : 0,
-          ok ? recent.reviewEnd! : s.allNotes.length - 1,
-          s.tempoBpm * .75,
-        );
-      }
+      // Keep the day's assignment stable. The first two tasks revisit
+      // fundamentals from this stage. All three advance with the course.
+      final pending = studio.indexWhere(
+        (s) => !prior.any(lesson(s, '')._coveredBy),
+      );
+      final first = pending == -1
+          ? ((day.difference(DateTime(2000)).inDays ~/ 4) %
+                    ((studio.length + 3) ~/ 4)) *
+                4
+          : pending ~/ 4 * 4;
+      final warm = studio[first];
+      final basic = studio[(first + 1).clamp(0, studio.length - 1)];
+      final practice =
+          studio[(pending < first + 2 ? first + 2 : pending).clamp(
+            0,
+            studio.length - 1,
+          )];
+      final review = _focus(
+        prior,
+        findScore,
+        priorReviews ?? NoteReviewBook.generate(prior, findScore),
+      );
       tasks.addAll([
         lesson(warm, '准备练习'),
-        review ?? lesson(studio.length > 1 ? studio[1] : warm, '基本功'),
+        review ?? lesson(basic, '基本功'),
         selected == null ? lesson(practice, '今日课程') : lesson(selected, '自选曲目'),
       ]);
     } else {
@@ -254,14 +249,16 @@ class DailyPlan {
         '音准' => '上次跟拍音准达标 ${r.accuracy}%',
         _ => '上次跟拍$skill ${scores[skill]} 分',
       };
-      final tip = switch (skill) {
-        '长音' when issue.contains('偏短') => '起弓前先分好弓长，听尾音能否持续到下一拍。',
-        '长音' => '先听示范，再慢拉长音，留意中段音高是否平稳。',
-        '节奏' => '先用手打拍子，再让每个音的起弓对齐节拍。',
-        '衔接' => '先听相邻两音，提前准备换弓或落指，休止仍要数足。',
-        '音准' => '先听示范，唱出目标音，再慢拉核对音高。',
-        _ => '先听一遍示范，再跟着节拍慢拉。',
-      };
+      final tip = score.instrument.isKeyboard
+          ? (skill == '节奏' ? '先打出节拍，数到目标拍再落键。' : '先听目标音，慢弹这段，核对八度与黑白键。')
+          : switch (skill) {
+              '长音' when issue.contains('偏短') => '起弓前先分好弓长，听尾音能否持续到下一拍。',
+              '长音' => '先听示范，再慢拉长音，留意中段音高是否平稳。',
+              '节奏' => '先用手打拍子，再让每个音的起弓对齐节拍。',
+              '衔接' => '先听相邻两音，提前准备换弓或落指，休止仍要数足。',
+              '音准' => '先听示范，唱出目标音，再慢拉核对音高。',
+              _ => '先听一遍示范，再跟着节拍慢拉。',
+            };
       final (start, end) = review
           ? (r.reviewStart!, r.reviewEnd!)
           : _reviewFallback(score, r);

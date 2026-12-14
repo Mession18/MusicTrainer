@@ -466,7 +466,8 @@ class MidiParser {
     final bpm = raw.clamp(10.0, 300.0);
     if (events.last.end * 60 / (_division * bpm) > 3600) throw _tooLong;
     final notices = <String>[
-      if (choice != 'solo') '有重叠音，只保留${choice == 'high' ? '高' : '低'}音旋律，请听示范核对',
+      if (choice != 'solo')
+        '有重叠音，单声部预览取${choice == 'high' ? '高' : '低'}音旋律，请听示范核对',
       if (octave != 0)
         '已整体${octave > 0 ? '升' : '降'} ${octave.abs()} 个八度以适应 ${_range.label} 音域',
       if (_bends.contains((line.track, line.channel))) '忽略弯音',

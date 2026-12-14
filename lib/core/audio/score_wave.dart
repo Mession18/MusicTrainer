@@ -202,7 +202,9 @@ class ScoreWave {
       // Crossing to another string leaves a little more resonance.
       final string = n.recommendedFingering?.string;
       final partString = string == null && slur
-          ? score.instrument.placement(n.midi)?.string
+          ? score.instrument
+                .placement(n.midi, preferredString: n.studioString)
+                ?.string
           : null;
       final sameString =
           slur &&
@@ -210,7 +212,12 @@ class ScoreWave {
               ? string == next.recommendedFingering?.string
               : partString != null &&
                     partString ==
-                        score.instrument.placement(next.midi)?.string);
+                        score.instrument
+                            .placement(
+                              next.midi,
+                              preferredString: next.studioString,
+                            )
+                            ?.string);
       final overlapSeconds = switch ((same, slur, expressive)) {
         (true, _, _) => .011,
         (_, true, _) => sameString ? .028 : .044,

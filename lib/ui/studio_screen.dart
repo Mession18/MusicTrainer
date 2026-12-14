@@ -13,6 +13,9 @@ import 'import_score_screen.dart';
 import 'instrument_map.dart';
 import 'practice_screen.dart';
 import 'sheet_music_painter.dart';
+import 'string_scales_screen.dart';
+import 'keyboard_library.dart';
+import '../core/instruments/keyboard_progress.dart';
 
 const _ink = Color(0xff173f37),
     _mint = Color(0xffdceee4),
@@ -39,6 +42,7 @@ class _StudioScreenState extends State<StudioScreen> {
   late final daily = DailyPlanStore(history);
   late final AppLifecycleListener life;
   int tab = 0;
+  int? _stage;
   bool importing = false;
   static const labels = ['今日', '课程', '工具', '曲谱', '成长'];
   @override
@@ -46,6 +50,7 @@ class _StudioScreenState extends State<StudioScreen> {
     super.initState();
     life = AppLifecycleListener(onResume: daily.refresh);
     daily.initialize();
+    if (kind.isKeyboard) unawaited(KeyboardProgress.shared.initialize());
   }
 
   @override
@@ -92,7 +97,12 @@ class _StudioScreenState extends State<StudioScreen> {
         instrument: kind,
         onPiano: (v) => piano = v,
       );
-      if (mounted && score != null) _play(score, piano: piano);
+      if (!mounted || score == null) return;
+      if (example == ScoreExample.forest) {
+        await chooseImportedKeys(context, score);
+      } else {
+        _play(score, piano: piano);
+      }
     } on Object catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -152,7 +162,11 @@ class _StudioScreenState extends State<StudioScreen> {
               leading: const Icon(Icons.auto_stories_outlined),
               onTap: () => Navigator.pop(ctx, ''),
             ),
-            for (final s in [...history.importedScores, ...history.builtIns])
+            for (final s in [
+              ...history.importedScores,
+              ...history.builtIns,
+              ...history.scales,
+            ])
               ListTile(
                 title: Text(s.title),
                 subtitle: Text(s.stageLevel),
@@ -165,6 +179,52 @@ class _StudioScreenState extends State<StudioScreen> {
     if (mounted && result != null) {
       await daily.choose(result.isEmpty ? null : result);
     }
+  }
+
+  List<String> get _names => kind.isKeyboard
+      ? const ['右手五指位', '左手五指位', '音阶与穿指', '旋律与伴奏', '对答与节奏', '合奏小品']
+      : const ['空弦与按指', '节奏与短句', '进阶手型', '运弓与节奏', '音阶与和声', '原创小曲'];
+  List<Widget> _course() {
+    final lessons = history.lessons;
+    final done = lessons
+        .map((l) => history.records.any((r) => _passed(r, l.score)))
+        .toList();
+    final recommended = done.indexOf(false);
+    final stage = _stage ?? (recommended < 0 ? 5 : recommended ~/ 4);
+    return [
+      Text('${kind.label} · 6 阶 ${lessons.length} 课', style: _heading),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final (i, label) in _names.indexed)
+            ChoiceChip(
+              showCheckmark: false,
+              selected: i == stage,
+              selectedColor: _mint,
+              label: Text(
+                '${done.skip(i * 4).take(4).every((v) => v) ? "✓" : i + 1} $label',
+                style: const TextStyle(fontSize: 13),
+              ),
+              onSelected: (_) => setState(() => _stage = i),
+            ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      Text(
+        '第 ${stage + 1} 阶  ·  ${_names[stage]}     ${done.skip(stage * 4).take(4).where((v) => v).length} / 4',
+        style: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
+      ),
+      const SizedBox(height: 10),
+      for (var i = stage * 4; i < stage * 4 + 4; i++) _lesson(lessons[i], i),
+      if (stage < 5)
+        OutlinedButton(
+          onPressed: () => setState(() => _stage = stage + 1),
+          child: Text('下一阶 · ${_names[stage + 1]}'),
+        ),
+      _workshop(),
+    ];
   }
 
   Widget _lesson(StudioLesson l, int index) {
@@ -321,8 +381,15 @@ class _StudioScreenState extends State<StudioScreen> {
           ),
           subtitle: Text('${t.score.title} · ${t.bars}'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => _play(t.score, start: t.start, end: t.end, tempo: t.bpm),
+          onTap: () => _play(
+            t.score,
+            start: t.start,
+            end: t.end,
+            tempo: t.bpm,
+            loop: t.loop,
+          ),
         ),
+      _workshop(),
       if (daily.temporary) const Text('本次选曲仅临时保存。'),
       const Divider(),
       ListTile(
@@ -334,6 +401,23 @@ class _StudioScreenState extends State<StudioScreen> {
       ),
     ];
   }
+
+  Widget _workshop() => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(
+      kind.isKeyboard ? Icons.piano_outlined : Icons.music_note_outlined,
+    ),
+    title: Text(kind.isKeyboard ? '双手与和弦' : '音阶与琶音'),
+    subtitle: Text(
+      kind.isKeyboard ? '双手合奏、和弦、屏幕键盘与 MIDI' : '12 种音阶 · 往返、上行、下行与琶音',
+    ),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => _open(
+      kind.isKeyboard
+          ? const KeyboardLibrary()
+          : StringScalesScreen(kind: kind),
+    ),
+  );
 
   List<Widget> _library() => [
     FilledButton.tonalIcon(
@@ -347,6 +431,15 @@ class _StudioScreenState extends State<StudioScreen> {
       style: _sub,
     ),
     const SizedBox(height: 18),
+    if (kind.isKeyboard)
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.piano_outlined),
+        title: const Text('试试《林间列车》'),
+        subtitle: Text(ScoreExample.forest.caption),
+        onTap: importing ? null : () => _import(example: ScoreExample.forest),
+        trailing: const Icon(Icons.chevron_right),
+      ),
     ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.wb_twilight_outlined),
@@ -356,7 +449,7 @@ class _StudioScreenState extends State<StudioScreen> {
       trailing: const Icon(Icons.chevron_right),
     ),
     Text('我的导入 · ${history.importedScores.length} 首', style: _heading),
-    for (final s in history.importedScores)
+    for (final s in history.importedScores) ...[
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(s.title),
@@ -368,6 +461,16 @@ class _StudioScreenState extends State<StudioScreen> {
           icon: const Icon(Icons.delete_outline),
         ),
       ),
+      if (kind.isKeyboard)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.piano),
+            label: const Text('键盘与 MIDI 跟练'),
+            onPressed: () => chooseImportedKeys(context, s),
+          ),
+        ),
+    ],
     const SizedBox(height: 20),
     const Text('课程曲谱', style: _heading),
     for (final s in history.builtIns)
@@ -405,12 +508,26 @@ class _StudioScreenState extends State<StudioScreen> {
             ),
             if (done > 0)
               Text(
-                done == history.lessons.length ? '成就 · 全部入门课' : '成就 · 第一次完整跟拍',
+                done == history.lessons.length ? '成就 · 六阶通关' : '成就 · 第一次完整跟拍',
               ),
           ],
         ),
       ),
       const SizedBox(height: 18),
+      if (kind.isKeyboard)
+        ListenableBuilder(
+          listenable: KeyboardProgress.shared,
+          builder: (_, _) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.piano),
+            title: const Text('键盘练习 · 屏幕与 MIDI'),
+            subtitle: Text(
+              '完成 ${KeyboardProgress.shared.total} 轮 · ${KeyboardProgress.shared.passed} 项满分\n单独统计，不计入麦克风跟拍成绩。',
+            ),
+            onTap: () => _open(const KeyboardLibrary()),
+            trailing: const Icon(Icons.chevron_right),
+          ),
+        ),
       Text('跨日复习 · ${reviews.pending.length} 处', style: _heading),
       if (reviews.pending.isEmpty)
         const Text('不同练习日重复出现的同一处问题会放在这里。', style: _sub),
@@ -490,12 +607,9 @@ class _StudioScreenState extends State<StudioScreen> {
                 if (history.storageWarning case final warning?) Text(warning),
                 ...switch (tab) {
                   0 => _today(),
-                  1 => [
-                    Text('${kind.label}入门 · 8 课', style: _heading),
-                    const SizedBox(height: 12),
-                    for (final (i, l) in history.lessons.indexed) _lesson(l, i),
-                  ],
+                  1 => _course(),
                   2 => [
+                    _workshop(),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(
@@ -548,9 +662,26 @@ class _LessonDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = lesson.score;
-    void practice(PracticeMode mode) => Navigator.of(context).push(
+    final (a, b) = lesson.focusRange;
+    final piano = s.instrument.isKeyboard;
+    final lessons = PracticeHistoryManager.forInstrument(s.instrument).lessons;
+    final i = lessons.indexOf(lesson);
+    void practice(
+      PracticeMode mode, {
+      bool focus = false,
+      bool partner = false,
+    }) => Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PracticeScreen(initialScore: s, initialMode: mode),
+        builder: (_) => PracticeScreen(
+          initialScore: s,
+          initialMode: mode,
+          initialPiano: partner,
+          initialIndex: focus ? a : 0,
+          initialRangeStart: focus ? a : null,
+          initialRangeEnd: focus ? b : null,
+          initialLoop: focus && mode == PracticeMode.tempoFollow,
+          initialTempo: focus ? s.tempoBpm * .75 : null,
+        ),
       ),
     );
     return Scaffold(
@@ -605,10 +736,91 @@ class _LessonDetail extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (piano) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => playLessonOnKeys(context, lesson),
+                        icon: const Icon(Icons.piano_outlined),
+                        label: const Text('单手键盘练习'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            playLessonOnKeys(context, lesson, both: true),
+                        icon: const Icon(Icons.piano),
+                        label: const Text('双手合奏'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () =>
+                            practice(PracticeMode.demo, partner: true),
+                        icon: const Icon(Icons.headphones),
+                        label: const Text('听双手示范'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () =>
+                            practice(PracticeMode.tempoFollow, partner: true),
+                        icon: const Icon(Icons.music_note),
+                        label: Text('跟${lesson.leftHand ? "右" : "左"}手伴奏练'),
+                      ),
+                    ],
+                  ),
+                  const Text('键盘练习支持触屏和 MIDI。麦克风练单手时，建议戴耳机听另一手。', style: _sub),
+                ],
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _mint,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '重点段 · 第 ${lesson.focus.$1}–${lesson.focus.$2} 小节',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(lesson.check, style: const TextStyle(height: 1.5)),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                practice(PracticeMode.demo, focus: true),
+                            child: const Text('听慢速示范'),
+                          ),
+                          TextButton(
+                            onPressed: () => practice(
+                              PracticeMode.waitForPitch,
+                              focus: true,
+                            ),
+                            child: const Text('逐音拆练'),
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                practice(PracticeMode.tempoFollow, focus: true),
+                            child: const Text('75% 循环'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
                 for (final (title, body) in [
                   ('先听一遍', lesson.listen),
                   ('动手试试', lesson.action),
-                  ('练完自查', lesson.check),
+                  (
+                    '练完自查',
+                    '回到全曲，按原速跟拍。报告中先检查第 ${lesson.focus.$1}–${lesson.focus.$2} 小节，再复练未达标的音。',
+                  ),
                 ]) ...[
                   const SizedBox(height: 20),
                   Text(title, style: _heading),
@@ -626,6 +838,16 @@ class _LessonDetail extends StatelessWidget {
                   icon: const Icon(Icons.school_outlined),
                   label: const Text('学习相关乐理'),
                 ),
+                if (i >= 0 && i + 1 < lessons.length)
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).pushReplacement(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _LessonDetail(lesson: lessons[i + 1]),
+                      ),
+                    ),
+                    icon: const Icon(Icons.arrow_forward),
+                    label: Text('下一课 · ${lessons[i + 1].score.title}'),
+                  ),
               ],
             ),
           ),

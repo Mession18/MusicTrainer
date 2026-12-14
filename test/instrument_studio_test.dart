@@ -112,11 +112,11 @@ void main() {
   const studios = [Instrument.violin, Instrument.viola, Instrument.piano];
   for (final kind in studios) {
     test(
-      '${kind.name}: all eight lessons have usable pitch, clef, rhythm and positions',
+      '${kind.name}: all 24 lessons have usable pitch, clef, rhythm and positions',
       () {
         final lessons = studioLessons(kind);
-        expect(lessons.length, 8);
-        expect(lessons.map((l) => l.score.id).toSet(), hasLength(8));
+        expect(lessons.length, 24);
+        expect(lessons.map((l) => l.score.id).toSet(), hasLength(24));
         for (final l in lessons) {
           final s = l.score;
           expect(s.instrument, kind);
@@ -139,12 +139,12 @@ void main() {
               expect(n.midi, inInclusiveRange(kind.minMidi, kind.maxMidi));
               expect(n.recommendedFingering, isNull);
               if (kind.isKeyboard) {
-                expect(l.fingering(n.midi), isNotNull);
+                expect(l.fingering(n), isNotNull);
               } else {
                 expect(kind.placement(n.midi), isNotNull);
               }
             }
-            expect(beat - start, m.timeSignatureNumerator);
+            expect(beat - start, m.durationBeats);
           }
         }
       },
@@ -167,7 +167,10 @@ void main() {
         expect(find.byKey(const ValueKey('switch-direction')), findsOneWidget);
         await t.tap(find.text('课程').last);
         await t.pumpAndSettle();
-        await t.tap(find.text(studioLessons(kind).first.score.title).first);
+        final lesson = find.text(studioLessons(kind).first.score.title).first;
+        await t.ensureVisible(lesson);
+        await t.pumpAndSettle();
+        await t.tap(lesson);
         await t.pumpAndSettle();
         expect(find.text('听示范'), findsOneWidget);
         t.view.physicalSize = const Size(640, 320);

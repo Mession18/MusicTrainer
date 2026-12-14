@@ -23,6 +23,24 @@ flutter test test/acoustic_feedback_test.dart test/book_three_phrases_test.dart 
 
 测试包括合成信号的音准误差、长音和重复音的波形、休止与循环边界、播放器取消和恢复、权限弹窗期间退出、原生录音流中断、回听的长度与清除。模拟录音流走实际音高分析代码。测试无法代替手机扬声器、蓝牙路由和真实琴声的听感检查。
 
+## v2.1.0 弦乐、钢琴双手与键盘输入
+
+```sh
+flutter test test/string_course_test.dart test/string_scales_test.dart test/studio_continuity_test.dart
+flutter test test/piano_course_test.dart test/forest_train_test.dart test/keyboard_run_test.dart
+flutter test test/keyboard_practice_widget_test.dart test/midi_input_test.dart test/key_monitor_test.dart
+```
+
+1. 在小提琴第 24 课选「75% 循环」，核对从第 12 小节进入。退出页面确认录音和播放都结束。换到中提琴，在工具中切换 D 自然小调与 D 和声小调，听第七级 C 与升 C 的差异。
+2. 在钢琴第 23 课先听右手，再听双手示范。进入「双手合奏」检查第一组是 C3 和 E4。对照钢琴曲谱中随包附带的《林间列车》，选高音或低音后再选原轨，均应恢复 62 组起音。
+3. 选「和弦 → 双音 · 三度」。逐组按住 C4/E4、D4/F4、E4/G4、D4/F4、C4/E4、E4/G4、D4/F4、C4/E4，每组间松手。测试故意按错、只按一键、重复按共同音、小节重练、切后台和开启小节菜单时松键。全曲与小节、逐组与跟拍应分别处理。连接步骤见 [MIDI 键盘](midi-keyboard.md)。
+
+### 验证记录
+
+在独立 Android 37.1 模拟器覆盖安装，原有中提琴方向和《晨风》保留。中提琴 D 和声小调琶音与钢琴双手示范播放时，系统显示应用音轨处于活动状态。小提琴跟拍期间系统同时记录了麦克风和播放流，退出后记录停录。模拟器中另外安装临时 Android MIDI 设备服务，通过系统输出端口按上面的顺序送出 8 组双音。每组两音先后相隔约 24 毫秒，同时保持约 480 毫秒。逐组练习报告 8/8，应用重开后最佳 100%。测试设备服务未打入应用。
+
+模拟器关停宿主音频。上述检查无法验证真机上的爆音、收音串扰、屏幕多指上限、设备发声延迟或 USB 连接兼容性。实测时请分别核对琴本身发声和手机回放，避免同时发声误判为回声。
+
 ## v2.0.0 四种示范与同步复盘
 
 1. 从首页左上角选择乐器。在曲谱中试奏[《晨风》](../examples/Dawn.musicxml)，用耳机核对第 1 小节的连奏、第 3 小节的三个断奏、第 4 小节的休止和末段渐弱。用「平稳示范」对照力度。原谱钢琴可单独关闭。四种旋律音色分别来自[独奏大提琴](cello-samples.md)、[独奏小提琴、中提琴声部](upper-strings.md)和[三角钢琴](piano-samples.md)。

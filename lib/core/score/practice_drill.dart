@@ -106,6 +106,20 @@ class NoteIssue {
           primary = pitch;
           if (keyboard) {
             tip = '先试听 ${n.displayName}，核对黑白键和八度，再单独弹一次。';
+          } else if (score.instrument.placement(
+                n.midi,
+                preferredString: n.studioString,
+              )
+              case final p?) {
+            final where = score.instrument.guide(
+              n.midi,
+              preferredString: n.studioString,
+            );
+            tip = p.offset == 0
+                ? '先在工具里试听 ${n.displayName}，再单独核对$where 的音高。'
+                : cents.abs() > 65
+                ? '先唱 ${n.displayName}，在指板上核对$where，再慢拉。'
+                : '先核对$where，试着让落指点向${high ? "弦枕" : "琴码"}微移。';
           } else if (n.recommendedFingering == null || cents.abs() > 65) {
             tip = '先听参考音，核对用弦和音名，再单独拉准这个音。';
           } else if (n.recommendedFingering!.finger == CelloFinger.open) {

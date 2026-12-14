@@ -1058,7 +1058,8 @@ class _PracticeScreenState extends State<PracticeScreen>
             null => score.keySignature,
           };
     final location = kind != Instrument.cello && !target.isRest
-        ? _lesson?.fingering(target.midi) ?? kind.guide(target.midi)
+        ? _lesson?.fingering(target) ??
+              kind.guide(target.midi, preferredString: target.studioString)
         : f == null
         ? (target.isRest ? '按谱休止' : '对照乐谱')
         : '${stringName(f.string.name)} · ${f.finger.number == 0
@@ -1158,7 +1159,13 @@ class _PracticeScreenState extends State<PracticeScreen>
                 cents,
                 open:
                     target.recommendedFingering?.finger.number == 0 ||
-                    kind.openStrings.contains(target.midi),
+                    kind
+                            .placement(
+                              target.midi,
+                              preferredString: target.studioString,
+                            )
+                            ?.offset ==
+                        0,
               ),
       ),
       _Phase.playing => ('等待琴声', options.replay ? '正在拾音 · 已开启回听' : '正在拾音'),
@@ -1231,6 +1238,7 @@ class _PracticeScreenState extends State<PracticeScreen>
           kind: kind,
           midi: target.isRest ? null : target.midi,
           writtenName: target.isRest ? null : target.displayName,
+          preferredString: target.studioString,
           onPlay: busy ? null : (midi) => preview(midi, instrument: kind),
         )
       : CelloFingerboardWidget(

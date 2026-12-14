@@ -1,29 +1,68 @@
 import '../audio/note_converter.dart';
 import '../score/score_model.dart';
+import '../score/piano_part.dart';
 import 'instrument.dart';
+
+part 'piano_course.dart';
+part 'string_course.dart';
 
 class StudioLesson {
   final MusicalScore score;
   final String listen, action, check;
   final int theory;
   final bool leftHand;
+  final (int, int) focus;
+  final String? partnerId;
+  (int, int) get focusRange => (
+    score.allNotes.indexWhere((n) => n.measureNumber == focus.$1),
+    score.allNotes.lastIndexWhere((n) => n.measureNumber == focus.$2),
+  );
+
+  StudioLesson withPartner(StudioLesson other) {
+    final s = score;
+    final backing = PianoPart(
+      other.score.id,
+      other.leftHand ? '左手声部' : '右手声部',
+      handTrack(other.score),
+      keyboard: true,
+    );
+    return StudioLesson(
+      MusicalScore(
+        id: s.id,
+        instrument: s.instrument,
+        title: s.title,
+        composer: s.composer,
+        stageLevel: s.stageLevel,
+        tempoBpm: s.tempoBpm,
+        measures: s.measures,
+        keySignature: s.keySignature,
+        teachingFocus: s.teachingFocus,
+        pianoSources: PianoSources([backing]),
+      ),
+      listen,
+      action,
+      check,
+      theory,
+      leftHand,
+      focus: focus,
+      partnerId: other.score.id,
+    );
+  }
+
   const StudioLesson(
     this.score,
     this.listen,
     this.action,
     this.check,
     this.theory,
-    this.leftHand,
-  );
+    this.leftHand, {
+    this.focus = const (1, 2),
+    this.partnerId,
+  });
 
-  /// The piano course deliberately stays in a five-finger position.
-  String? fingering(int midi) {
-    if (!score.instrument.isKeyboard) return null;
-    final n = [0, 2, 4, 5, 7].indexOf(midi - (leftHand ? 48 : 60));
-    return n < 0
-        ? null
-        : '${leftHand ? "左" : "右"}手 ${leftHand ? 5 - n : n + 1} 指';
-  }
+  String? fingering(ScoreNote note) => note.pianoFinger == null
+      ? null
+      : '${leftHand ? "左" : "右"}手 ${note.pianoFinger} 指';
 }
 
 List<StudioLesson> studioLessons(Instrument kind) {
@@ -80,6 +119,11 @@ List<StudioLesson> studioLessons(Instrument kind) {
             durationBeats: duration,
             clef: clef,
             celloFingering: false,
+            pianoFinger: !keys || rest
+                ? null
+                : (left ? 5 : 1) +
+                      (left ? -1 : 1) *
+                          [0, 2, 4, 5, 7].indexOf(int.parse(p.first)),
           ),
         );
         beat += duration;
@@ -105,7 +149,21 @@ List<StudioLesson> studioLessons(Instrument kind) {
       keySignature: keys ? 'C 大调' : '$low 大调',
       teachingFocus: action,
     );
-    lessons.add(StudioLesson(score, listen, action, check, theory, left));
+    final focus = keys
+        ? const [(1, 2), (3, 4), (1, 2), (5, 8)][(number - 1) % 4]
+        : const [
+            (1, 4),
+            (3, 4),
+            (1, 2),
+            (2, 3),
+            (1, 2),
+            (3, 4),
+            (1, 4),
+            (5, 8),
+          ][number - 1];
+    lessons.add(
+      StudioLesson(score, listen, action, check, theory, left, focus: focus),
+    );
   }
 
   if (!keys) {
@@ -235,5 +293,167 @@ List<StudioLesson> studioLessons(Instrument kind) {
       );
     }
   }
-  return lessons;
+  if (keys) return _paired([...lessons, ..._pianoCourse()]);
+  return [...lessons, ..._stringCourse(kind)];
+}
+
+StudioLesson _courseLesson(
+  Instrument kind,
+  int number,
+  String title,
+  String line,
+  String listen,
+  String action,
+  String check,
+  int theory, {
+  required String key,
+  required (int, int) focus,
+  int bpm = 72,
+  int beats = 4,
+  int unit = 4,
+  bool left = false,
+  List<(int, int)> slurs = const [],
+  List<int> staccato = const [],
+  Map<int, String> dynamics = const {},
+}) {
+  final clef = switch (kind) {
+    Instrument.viola => ScoreClef.alto,
+    Instrument.piano when left => ScoreClef.bass,
+    _ => ScoreClef.treble,
+  };
+  final bars = <ScoreMeasure>[];
+  const levels = {'pp': 40, 'p': 54, 'mp': 66, 'mf': 82, 'f': 98, 'ff': 112};
+  final tokenPattern = RegExp(r'^([A-G])([#b]?)([2-6])(?:@(\d))?$');
+  double beat = 0;
+  int? level;
+  int id = 0;
+  for (final group in line.trim().split('|')) {
+    final notes = <ScoreNote>[];
+    final start = beat;
+    for (final value in group.trim().split(RegExp(r'\s+'))) {
+      final fields = value.split(':');
+      final rest = fields.first == 'r';
+      final duration = fields.length == 1 ? 1.0 : double.parse(fields.last);
+      final match = tokenPattern.firstMatch(fields.first);
+      if ((!rest && match == null) ||
+          fields.length > 2 ||
+          duration <= 0 ||
+          !duration.isFinite) {
+        throw FormatException('$title 第 ${bars.length + 1} 小节的 $value 无法识别');
+      }
+      final octave = rest ? 0 : int.parse(match![3]!);
+      final noteName = rest ? 'R' : '${match![1]}${match[2]}';
+      final pitch = rest
+          ? 0
+          : 'C D EF G A B'.indexOf(match![1]!) +
+                (octave + 1) * 12 +
+                (match[2] == '#'
+                    ? 1
+                    : match[2] == 'b'
+                    ? -1
+                    : 0);
+      final guide = int.tryParse(match?[4] ?? '');
+      if (!rest &&
+          (pitch < kind.minMidi ||
+              pitch > kind.maxMidi ||
+              (kind.isKeyboard
+                  ? guide == null || guide < 1 || guide > 5
+                  : kind.placement(pitch, preferredString: guide) == null ||
+                        guide != null &&
+                            kind
+                                    .placement(pitch, preferredString: guide)
+                                    ?.string !=
+                                guide))) {
+        throw FormatException('$title 的 $value 超出本课音域或指法不正确');
+      }
+      final j = id + 1;
+      final mark = dynamics[j];
+      if (mark != null) {
+        level = levels[mark] ?? (throw FormatException('$title 的力度 $mark 未定义'));
+      }
+      notes.add(
+        ScoreNote(
+          id: id++,
+          midi: pitch,
+          noteName: noteName,
+          octave: octave,
+          startBeat: beat,
+          durationBeats: duration,
+          measureNumber: bars.length + 1,
+          clef: clef,
+          isRest: rest,
+          celloFingering: false,
+          pianoFinger: kind.isKeyboard ? guide : null,
+          studioString: kind.isKeyboard ? null : guide,
+          expression: NoteExpression(
+            dynamicMark: mark,
+            levels: level == null
+                ? const []
+                : [
+                    (
+                      beat: beat,
+                      gain: NoteExpression.velocityGain(level),
+                      ramp: false,
+                    ),
+                  ],
+            slurFromPrevious: slurs.any((s) => s.$1 < j && j <= s.$2),
+            slurToNext: slurs.any((s) => s.$1 <= j && j < s.$2),
+            staccato: staccato.contains(j),
+          ),
+        ),
+      );
+      beat += duration;
+    }
+    if ((beat - start - beats * 4 / unit).abs() > 1e-7) {
+      throw FormatException('$title 第 ${bars.length + 1} 小节时值不符');
+    }
+    bars.add(
+      ScoreMeasure(
+        number: bars.length + 1,
+        notes: notes,
+        clef: clef,
+        timeSignatureNumerator: beats,
+        timeSignatureDenominator: unit,
+      ),
+    );
+  }
+  if (focus.$1 < 1 ||
+      focus.$2 < focus.$1 ||
+      focus.$2 > bars.length ||
+      slurs.any((s) => s.$1 < 1 || s.$2 <= s.$1 || s.$2 > id) ||
+      [...staccato, ...dynamics.keys].any((n) => n < 1 || n > id)) {
+    throw FormatException('$title 的小节或标记越界');
+  }
+  final score = MusicalScore(
+    id: '${kind.name}_lesson_$number',
+    instrument: kind,
+    title: title,
+    composer: 'MusicTrainer',
+    stageLevel: '第 $number 课',
+    tempoBpm: bpm.toDouble(),
+    measures: bars,
+    keySignature: key,
+    teachingFocus: action,
+  );
+  return StudioLesson(score, listen, action, check, theory, left, focus: focus);
+}
+
+List<PianoNote> handTrack(MusicalScore score) => [
+  for (final n in score.allNotes)
+    if (!n.isRest)
+      PianoNote(
+        n.midi,
+        n.startBeat,
+        n.durationBeats * (n.expression.staccato ? .58 : 1.0),
+        velocity: n.expression.attackVelocity(n.startBeat),
+      ),
+];
+
+/// The original eight lessons keep their IDs and independent practice data.
+/// The other hand is an optional reference track, never a second graded voice.
+List<StudioLesson> _paired(List<StudioLesson> all) {
+  return [
+    for (final (i, lesson) in all.indexed)
+      lesson.withPartner(all[i < 8 ? (i + 4) % 8 : i ^ 1]),
+  ];
 }

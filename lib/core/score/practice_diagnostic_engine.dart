@@ -332,6 +332,28 @@ class PracticeDiagnosticEngine {
     if (dotted(i)) {
       return pair('附点节奏', '把两音分成四小格，第一音占前三格，第四格再换音。');
     }
+    final from = score.instrument.placement(
+      a.midi,
+      preferredString: a.studioString,
+    );
+    final to = score.instrument.placement(
+      b.midi,
+      preferredString: b.studioString,
+    );
+    if (from != null && to != null && from.string != to.string) {
+      final first = score.instrument.guide(
+        a.midi,
+        preferredString: a.studioString,
+      );
+      final next = score.instrument.guide(
+        b.midi,
+        preferredString: b.studioString,
+      );
+      return pair(
+        a.midi == b.midi ? '同音换弦' : '换弦',
+        '先试$first，再试$next。${a.midi == b.midi ? "用空弦核对四指的音高。" : "换弦前先准备好右臂的高度。"}',
+      );
+    }
     if (a.midi == b.midi && left?.string == right?.string) {
       return pair('同音换弓', '先稳住音高，短暂停弓，再让第二音清楚地响起。');
     }

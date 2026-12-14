@@ -206,14 +206,17 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                         clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [
-                            for (final example in ScoreExample.values)
+                            for (final example in ScoreExample.values.where(
+                              (e) => e != ScoreExample.forest,
+                            ))
                               ListTile(
                                 leading: Icon(switch (example) {
                                   ScoreExample.dawn =>
                                     Icons.wb_twilight_outlined,
                                   ScoreExample.dusk => Icons.graphic_eq_rounded,
                                   ScoreExample.flow => Icons.speed_rounded,
-                                  ScoreExample.willow => Icons.piano_outlined,
+                                  ScoreExample.willow ||
+                                  ScoreExample.forest => Icons.piano_outlined,
                                 }),
                                 title: Text('试试示例曲《${example.title}》'),
                                 subtitle: Text(example.caption),

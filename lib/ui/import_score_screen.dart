@@ -16,6 +16,7 @@ import '../core/score/score_model.dart';
 import 'sheet_music_painter.dart';
 
 enum ScoreExample {
+  forest('ForestTrain.mid', '林间列车', 'MIDI · 16 小节 · 选原轨练双手'),
   dawn('Dawn.musicxml', '晨风', '力度、连奏与跳音 · 12 小节'),
   dusk('Dusk.musicxml', '暮歌', '三拍子连弓与渐强渐弱 · 12 小节'),
   flow('Flow.musicxml', '流光', '变速与五、六、七连音 · 8 小节'),
@@ -561,6 +562,9 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                             ),
                           ),
                         ),
+                      if (score.instrument.isKeyboard &&
+                          score.pianoSources.original != null)
+                        const Text('导入后，可在「键盘与 MIDI 跟练」里选择原轨，按原音高练习同时发声的和弦。'),
                       if (score.instrument == Instrument.cello &&
                           notes.any(
                             (n) => !n.isRest && n.recommendedFingering == null,
