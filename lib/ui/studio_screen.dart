@@ -310,12 +310,7 @@ class _StudioScreenState extends State<StudioScreen> {
   }
 
   bool _passed(PracticeRecord r, MusicalScore s) =>
-      r.scoreId == s.id &&
-      !r.waitForPitch &&
-      r.complete &&
-      r.rangeFinished &&
-      r.rangeStart == 0 &&
-      r.rangeEnd == s.allNotes.length - 1;
+      !r.waitForPitch && r.covers(s, 0, s.allNotes.length - 1);
 
   void _resume(MusicalScore s, PracticeBookmark mark) => _play(
     s,
@@ -1096,7 +1091,7 @@ class _ReferenceState extends State<_Reference> with AudioPage<_Reference> {
                       if (previewing) {
                         await tones.stop();
                       }
-                      if (mounted) await startMic();
+                      if (mounted) await startMic(keyboard: kind.isKeyboard);
                     },
               label: Text(listening ? '停止拾音' : '开始核对'),
             ),

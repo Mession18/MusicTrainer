@@ -45,10 +45,12 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
   late double _bpm = _study.score.tempoBpm * widget.speed;
   _Phase _phase = _Phase.step;
   Timer? _ticker;
+  Completer<void>? _countWait;
   int _ticket = 0, _count = 0, _demoAt = 0;
   int? _wrong;
   bool _hidden = false;
-  bool _reveal = true, _sustain = false, _monitorMidi = false;
+  bool _reveal = true, _monitorMidi = false;
+  final _pedals = <int>{};
   bool get _playing => _phase == _Phase.timed || _phase == _Phase.demo;
   bool get _busy =>
       _playing || _phase == _Phase.preparing || _phase == _Phase.count;
@@ -76,7 +78,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         }
         setState(() {
           _run.clear();
-          _sustain = false;
+          _pedals.clear();
           _wrong = null;
         });
         _monitor.stop();
@@ -114,6 +116,8 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
   void _halt() {
     _ticket++;
     _ticker?.cancel();
+    _countWait?.complete();
+    _countWait = null;
     _clock
       ..stop()
       ..reset();
@@ -170,10 +174,8 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     }
     final before = _run.index;
     _run.advance(ms);
-    if (_run.done) {
-      _report();
-      return;
-    }
+    // Wait for the player's completion. The last onset may be followed by
+    // several beats of sustained notes and rests, even in a one-bar excerpt.
     if (_run.index != before) setState(() => _wrong = null);
   }
 
@@ -238,25 +240,32 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
       );
       if (!mounted || request != _ticket) return;
       if (!demo) {
-        final pulse =
-            (60000000 * bar.beatStep / s.timeline.bpmAt(source.from, _bpm))
-                .round();
+        final speed = s.timeline.bpmAt(source.from, _bpm);
         final watch = Stopwatch()..start();
         final pulses = bar.timeSignatureNumerator.clamp(1, 8);
+        double beats = 0;
         for (int i = 0; i < pulses; i++) {
           setState(() {
             _phase = _Phase.count;
             _count = pulses - i;
           });
-          unawaited(_tones.playClick(isDownbeat: i == 0));
-          await Future<void>.delayed(
+          final pulse = bar.countInBefore(source.from, pulses - i);
+          beats += pulse.duration;
+          unawaited(_tones.playClick(isDownbeat: pulse.number == 1));
+          final wait = _countWait = Completer<void>();
+          _ticker = Timer(
             Duration(
               microseconds: math.max(
                 0,
-                pulse * (i + 1) - watch.elapsedMicroseconds,
+                (60000000 * beats / speed).round() - watch.elapsedMicroseconds,
               ),
             ),
+            () {
+              _countWait = null;
+              wait.complete();
+            },
           );
+          await wait.future;
           if (!mounted || request != _ticket) return;
         }
       }
@@ -296,9 +305,17 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
   void _input(MidiInputEvent e) {
     if (!mounted) return;
     if (e.type == MidiInputType.reset) {
+      if (!_midi.connected && _busy && _run.timed) {
+        _stop(message: '键盘连接中断，本轮不记成绩。重新连接或改用触屏后再跟拍。');
+      }
       setState(() {
-        _run.clear();
-        _sustain = false;
+        _run.releaseMidi(e.channel);
+        if (e.channel == 0) {
+          _pedals.clear();
+          _midiOrigin = null;
+        } else {
+          _pedals.remove(e.channel);
+        }
       });
       return;
     }
@@ -325,7 +342,13 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
       case MidiInputType.noteOff:
         _up(owner);
       case MidiInputType.sustain:
-        setState(() => _sustain = e.sustain);
+        setState(() {
+          if (e.sustain) {
+            _pedals.add(e.channel);
+          } else {
+            _pedals.remove(e.channel);
+          }
+        });
       case MidiInputType.reset:
         break;
     }
@@ -339,13 +362,15 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     bool sound = true,
   }) {
     if (_phase != _Phase.step && _phase != _Phase.timed) return;
+    if (_run.done || _hidden) return;
     if (sound && _tones.isAudioEnabled) _monitor.play(pitch, velocity);
-    final expected = _run.current!;
     setState(() {
-      _wrong = expected.keys.contains(pitch) ? null : pitch;
-      _run.press(id, pitch, ms ?? _elapsed);
+      final hit = _run.press(id, pitch, ms ?? _elapsed);
+      _wrong = !hit && _run.current?.keys.contains(pitch) == false
+          ? pitch
+          : null;
     });
-    if (_run.done) _report();
+    if (_run.done && !_run.timed) _report();
   }
 
   void _up(Object id) {
@@ -359,7 +384,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     if (mounted) {
       setState(() {
         _run.clear();
-        _sustain = false;
+        _pedals.clear();
       });
     }
   }
@@ -496,8 +521,13 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
   Widget _exercise() {
     final demo = _phase == _Phase.demo;
     final waiting = demo && _demoAt < 0;
+    final ending = _phase == _Phase.timed && _run.done;
     final source = _run.study;
-    final index = demo ? math.max(0, _demoAt) : _run.index;
+    final index = demo
+        ? math.max(0, _demoAt)
+        : ending
+        ? source.attacks.length - 1
+        : _run.index;
     final attack = source.attacks[index];
     final total = source.attacks.length;
     final section = _study.bars == null
@@ -526,7 +556,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         final surface = PlayableKeys(
           low: _low,
           high: _high,
-          target: waiting ? null : attack,
+          target: waiting || ending ? null : attack,
           writtenNames: _study.writtenNames,
           pressed: _run.held,
           reveal: _reveal,
@@ -614,7 +644,11 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          waiting ? '休止 · 等待起音' : labels.join('    +    '),
+                          waiting
+                              ? '休止 · 等待起音'
+                              : ending
+                              ? '收尾 · 按谱数完最后几拍'
+                              : labels.join('    +    '),
                           style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
@@ -635,7 +669,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               title: Text(
-                                '${_midi.name} · ${_sustain ? "踏板按下" : "按键监听"}',
+                                '${_midi.name} · ${_pedals.isNotEmpty ? "踏板按下" : "按键监听"}',
                               ),
                               subtitle: const Text('用手机播放按键音，电钢琴自带扬声器时可关闭'),
                               value: _monitorMidi,

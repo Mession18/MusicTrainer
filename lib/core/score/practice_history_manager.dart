@@ -44,6 +44,39 @@ class PracticeRecord {
   final double? tempoBpm;
   final NoteReviewSummary? noteReview;
 
+  bool get _valid =>
+      recognizedNotes > 0 &&
+      recognizedNotes <= totalNotes &&
+      inTuneNotes >= 0 &&
+      inTuneNotes <= recognizedNotes &&
+      durationSeconds >= 0 &&
+      accuracy >= 0 &&
+      accuracy <= 100;
+
+  /// A recorded range may belong to an older edition. Its number of
+  /// sounding notes must still agree with the score before awarding credit.
+  bool covers(MusicalScore score, int start, int end) {
+    final from = rangeStart, to = rangeEnd;
+    if (scoreId != score.id ||
+        !complete ||
+        !rangeFinished ||
+        !_valid ||
+        from == null ||
+        to == null ||
+        from < 0 ||
+        from > start ||
+        start > end ||
+        to < end ||
+        to >= score.allNotes.length) {
+      return false;
+    }
+    return score.allNotes
+            .getRange(from, to + 1)
+            .where((n) => !n.isRest)
+            .length ==
+        totalNotes;
+  }
+
   const PracticeRecord({
     required this.id,
     required this.scoreId,
@@ -117,7 +150,8 @@ class PracticeRecord {
     reviewEnd: json['reviewEnd'] as int?,
     rangeStart: json['rangeStart'] as int?,
     rangeEnd: json['rangeEnd'] as int?,
-    rangeFinished: json['rangeFinished'] as bool? ?? false,
+    rangeFinished:
+        json['recognizedNotes'] != null && json['rangeFinished'] == true,
     tempoBpm: (json['tempoBpm'] as num?)?.toDouble(),
     noteReview: NoteReviewSummary._read(json['noteReview']),
   );
@@ -241,17 +275,19 @@ class PracticeHistoryManager {
 
   // This describes coverage, not accuracy. A demo, partial pass or a
   // suggested review range from an old report cannot tick off a phrase.
-  PracticeRecord? completePass(String scoreId, PracticePhrase phrase) =>
-      _records
-          .where(
-            (r) =>
-                r.scoreId == scoreId &&
-                r.complete &&
-                r.rangeFinished &&
-                r.rangeStart == phrase.start &&
-                r.rangeEnd == phrase.end,
-          )
-          .firstOrNull;
+  PracticeRecord? completePass(String scoreId, PracticePhrase phrase) {
+    final score = findScore(scoreId);
+    if (score == null) return null;
+    return _records
+        .where(
+          (r) =>
+              r.rangeStart == phrase.start &&
+              r.rangeEnd == phrase.end &&
+              r.covers(score, phrase.start, phrase.end),
+        )
+        .firstOrNull;
+  }
+
   String? lastStudy;
   MusicalScore? linkedScore(String key) => _imports[_links[key]];
   bool reviewed(String key) => _reviews.contains(key);
@@ -348,19 +384,33 @@ class PracticeHistoryManager {
       }
       final history = _file('history.json');
       if (await history.exists()) {
+        var damaged = false;
         try {
           final items = jsonDecode(await history.readAsString()) as List;
           for (final item in items) {
-            final record = PracticeRecord.fromJson(
-              item as Map<String, dynamic>,
-            );
-            _records.add(record);
+            try {
+              final record = PracticeRecord.fromJson(
+                item as Map<String, dynamic>,
+              );
+              if (record._valid) {
+                _records.add(record);
+              } else {
+                damaged = true;
+              }
+            } on Object {
+              damaged = true;
+            }
           }
         } on Object {
-          // Preserve the original before allowing a new history to be written.
-          await history.rename(
+          damaged = true;
+        }
+        if (damaged) {
+          // A broken entry must not hide the older rows below it. Keep the
+          // original intact until both backup and atomic replacement succeed.
+          await history.copy(
             _file('history-${DateTime.now().microsecondsSinceEpoch}.bak').path,
           );
+          await _write('history.json', _records);
           storageWarning = '部分历史记录无法读取，原始档案已在本地备份。';
         }
       }
@@ -463,15 +513,7 @@ class PracticeHistoryManager {
   }
 
   void addRecord(PracticeRecord record) {
-    if (record.recognizedNotes <= 0 ||
-        record.recognizedNotes > record.totalNotes ||
-        record.inTuneNotes < 0 ||
-        record.inTuneNotes > record.recognizedNotes ||
-        record.durationSeconds < 0 ||
-        record.accuracy < 0 ||
-        record.accuracy > 100) {
-      return;
-    }
+    if (!record._valid) return;
     _records.insert(0, record);
     changeNotifier.value++;
     if (_directory == null) return;
@@ -497,7 +539,7 @@ class PracticeHistoryManager {
     final heard = _timed.fold<int>(0, (acc, r) => acc + r.recognizedNotes);
     if (heard == 0) return 0;
     final good = _timed.fold<int>(0, (acc, r) => acc + r.inTuneNotes);
-    return (100 * good / heard).round();
+    return performancePercent(good, heard);
   }
 
   int get currentStreakDays {
@@ -505,13 +547,8 @@ class PracticeHistoryManager {
     // Compute consecutive days practiced
     final days =
         _records
-            .map(
-              (r) => DateTime.utc(
-                r.timestamp.year,
-                r.timestamp.month,
-                r.timestamp.day,
-              ),
-            )
+            .map((r) => r.timestamp.toLocal())
+            .map((time) => DateTime.utc(time.year, time.month, time.day))
             .toSet()
             .toList()
           ..sort((a, b) => b.compareTo(a));
@@ -541,10 +578,13 @@ class PracticeHistoryManager {
     final hasBach = _records.any(
       (r) =>
           r.complete &&
+          r.rangeFinished &&
           (r.scoreId.startsWith('bach_suite1_') ||
               r.scoreId.startsWith('bach_suite_1_')),
     );
-    final hasMastery = _timed.any((r) => r.complete && r.accuracy >= 90);
+    final hasMastery = _timed.any(
+      (r) => r.complete && r.rangeFinished && r.accuracy >= 90,
+    );
 
     return [
       CelloBadge(

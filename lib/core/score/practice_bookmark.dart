@@ -57,6 +57,8 @@ class PracticeBookmark {
     Directory? directory,
   }) async {
     try {
+      // A rapid profile switch can overlap a queued atomic write.
+      await _writes;
       final dir = directory ?? await getApplicationSupportDirectory();
       final suffix = instrument == Instrument.cello
           ? ''

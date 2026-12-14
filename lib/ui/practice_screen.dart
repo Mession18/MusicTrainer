@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/audio/note_converter.dart';
+import '../core/audio/audio_recorder_service.dart';
+import '../core/audio/tone_audio_service.dart';
 import '../core/audio/latency_calibration.dart';
 import '../core/audio/practice_take.dart';
 import '../core/audio/score_wave.dart';
@@ -45,6 +47,8 @@ class PracticeScreen extends StatefulWidget {
   final bool initialPiano;
   final bool resumeStepByStep;
   final double? initialTempo;
+  final AudioRecorderService? recorder;
+  final ToneAudioService? audio;
   const PracticeScreen({
     super.key,
     required this.initialScore,
@@ -56,6 +60,8 @@ class PracticeScreen extends StatefulWidget {
     this.initialPiano = false,
     this.resumeStepByStep = false,
     this.initialTempo,
+    this.recorder,
+    this.audio,
   });
   @override
   State<PracticeScreen> createState() => _PracticeScreenState();
@@ -65,6 +71,12 @@ enum _Phase { ready, preparing, countIn, playing, paused, demoEnded }
 
 class _PracticeScreenState extends State<PracticeScreen>
     with AudioPage<PracticeScreen> {
+  @override
+  AudioRecorderService get inputService =>
+      widget.recorder ?? super.inputService;
+  @override
+  ToneAudioService get toneService => widget.audio ?? super.toneService;
+
   late final MusicalScore score = widget.initialScore;
   late final List<ScoreNote> notes = score.allNotes;
   Instrument get kind => score.instrument;
@@ -183,7 +195,8 @@ class _PracticeScreenState extends State<PracticeScreen>
   StreamSubscription<Duration>? positions;
   StreamSubscription<void>? completion;
   StreamSubscription<String>? playbackErrors;
-  Timer? rest;
+  Timer? rest, _pulse;
+  Completer<void>? _endPulse;
   _Phase phase = _Phase.ready;
   int revision = 0, countdown = 0, round = 1;
   int partialMs = 0;
@@ -249,6 +262,10 @@ class _PracticeScreenState extends State<PracticeScreen>
     completion = null;
     rest?.cancel();
     rest = null;
+    _pulse?.cancel();
+    _pulse = null;
+    if (_endPulse case final pulse? when !pulse.isCompleted) pulse.complete();
+    _endPulse = null;
     heard = null;
     _follower = null;
     _rate = 1;
@@ -280,9 +297,11 @@ class _PracticeScreenState extends State<PracticeScreen>
   }
 
   void _pause() {
-    if (live) _finalizeNote(complete: false);
+    if (live) {
+      _finalizeNote(complete: false);
+      _bookmark();
+    }
     _stop();
-    _bookmark();
     setState(() => phase = _Phase.paused);
   }
 
@@ -304,11 +323,11 @@ class _PracticeScreenState extends State<PracticeScreen>
     round = repeat ? round + 1 : 1;
   }
 
-  void _reset() {
+  void _reset({int? resume}) {
     _stop();
     _clearRound();
     setState(() {
-      index = options.start;
+      index = resume ?? options.start;
       beat = target.startBeat;
       phase = _Phase.ready;
       playerError = audioError = null;
@@ -357,6 +376,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     // import can otherwise keep a live recorder idle while the user cancels.
     if (!demo) {
       final ok = await startMic(
+        keyboard: keys,
         onPcm: (bytes) {
           if (live && _aligned.accepting && options.replay && !previewing) {
             take.add(bytes, noteIndex: index);
@@ -421,9 +441,12 @@ class _PracticeScreenState extends State<PracticeScreen>
       });
       final pulse = measure.countInBefore(target.startBeat, n);
       if (click) unawaited(tones.playClick(isDownbeat: pulse.number == 1));
-      await Future<void>.delayed(
+      final done = _endPulse = Completer<void>();
+      _pulse = Timer(
         Duration(milliseconds: (60000 * pulse.duration / currentBpm).round()),
+        done.complete,
       );
+      await done.future;
     }
     if (valid(ticket)) setState(() => phase = _Phase.preparing);
   }
@@ -447,7 +470,9 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (live) _trace.restart(i);
     _attackRate = _rate;
     beat = target.startBeat;
-    evidence.reset(keepHeld: keepHeld && old.midi == target.midi);
+    evidence.reset(
+      keepHeld: keepHeld && (target.isRest || evidence.holds(target.midi)),
+    );
     heard = null;
     if (old.measureNumber != target.measureNumber) _bookmark();
   }
@@ -531,7 +556,10 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (nextRate != null && !_changingRate && tones.scorePlaying) {
       unawaited(_adjustRate(nextRate));
     }
-    if (target.isRest) return;
+    if (target.isRest) {
+      if (wait) evidence.observeRest(note?.midiNote);
+      return;
+    }
     final value = note == null
         ? null
         : NoteConverter.evaluateAgainstTarget(note.frequency, target.midi);
@@ -631,15 +659,17 @@ class _PracticeScreenState extends State<PracticeScreen>
     _stop();
     _finishLoop = false;
     setState(() => phase = demo ? _Phase.demoEnded : _Phase.ready);
-    index = options.start;
-    beat = target.startBeat;
-    _bookmark();
+    if (!manual) {
+      index = options.start;
+      beat = target.startBeat;
+      _bookmark();
+    }
     if (demo) {
       _clearRound();
       return;
     }
     final report = _recordRound();
-    _showReport(report);
+    _showReport(report, resume: manual ? index : null);
   }
 
   PracticeDiagnosticReport _recordRound() {
@@ -695,7 +725,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     return report;
   }
 
-  void _showReport(PracticeDiagnosticReport report) {
+  void _showReport(PracticeDiagnosticReport report, {int? resume}) {
     final recorded = options.replay && take.available;
     PracticeReportDialog.show(
       context,
@@ -729,7 +759,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       onReplay: recorded ? take.replay : null,
       onStopReplay: recorded ? take.stop : null,
     ).then((_) {
-      if (mounted && phase == _Phase.ready) _reset();
+      if (mounted && phase == _Phase.ready) _reset(resume: resume);
     });
   }
 
@@ -1331,7 +1361,18 @@ class _PracticeScreenState extends State<PracticeScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope<void>(
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) return;
+      // Stop before the route animates away. Preserve a mid-bar cursor,
+      // but never overwrite a real take from a demo or a cancelled count-in.
+      if (live) _bookmark();
+      _stop();
+    },
+    child: _layout(context),
+  );
+
+  Widget _layout(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(

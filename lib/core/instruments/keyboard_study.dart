@@ -366,7 +366,8 @@ class KeyboardRun {
   bool get done => index >= study.attacks.length;
   KeyAttack? get current => done ? null : study.attacks[index];
   int get clean => hits.where((i) => !mistakes.contains(i)).length;
-  int get accuracy => (100 * clean / study.attacks.length).round();
+  int get accuracy => performancePercent(clean, study.attacks.length);
+
   // Timing trends cover only clean groups, relative to the app clock.
   // Never assign a direction to missed, spread or corrected attacks.
   ({int early, int centered, int late})? get timing {
@@ -413,6 +414,18 @@ class KeyboardRun {
   void release(Object owner) {
     final pitch = _pressed.remove(owner);
     if (pitch != null && !_pressed.containsValue(pitch)) _at.remove(pitch);
+  }
+
+  /// MIDI owners are (channel, note). Preserve fingers still physically
+  /// down on the screen or a different channel after All Notes Off.
+  void releaseMidi(int channel) {
+    final keys = _pressed.keys
+        .whereType<(int, int)>()
+        .where((key) => channel == 0 || key.$1 == channel)
+        .toList();
+    for (final key in keys) {
+      release(key);
+    }
   }
 
   void advance(int ms) {

@@ -19,9 +19,7 @@ class FingerStat {
 
   FingerStat(this.finger);
 
-  int get accuracy => totalNotes > missedNotes
-      ? ((inTuneNotes / (totalNotes - missedNotes)) * 100).round()
-      : 0;
+  int get accuracy => performancePercent(inTuneNotes, totalNotes - missedNotes);
   double get avgCents => (totalNotes - missedNotes) > 0
       ? sumCents / (totalNotes - missedNotes)
       : 0.0;
@@ -37,8 +35,7 @@ class StringStat {
 
   StringStat(this.string);
 
-  int get accuracy =>
-      totalNotes > 0 ? ((inTuneNotes / totalNotes) * 100).round() : 0;
+  int get accuracy => performancePercent(inTuneNotes, totalNotes);
 }
 
 /// Represents a diagnosed technical skill issue or strength with pedagogical prescription.
@@ -208,7 +205,7 @@ class _SoundFeedback {
   int _lowest = stabilityThreshold;
 
   int? get rhythmScore =>
-      rhythmSamples < 2 ? null : (100 * onTime / rhythmSamples).round();
+      rhythmSamples < 2 ? null : performancePercent(onTime, rhythmSamples);
   int? get stabilityScore => stabilitySamples == 0
       ? null
       : (stabilityTotal / stabilitySamples).round();
@@ -467,8 +464,8 @@ class PracticeDiagnosticEngine {
     return (
       tempoBpm: previous.tempoBpm,
       inTuneCount: good,
-      accuracy: (100 * good / heard).round(),
-      coverage: (100 * heard / total).round(),
+      accuracy: performancePercent(good, heard),
+      coverage: performancePercent(heard, total),
       timedCount: timed,
       lateCount: late,
       shortCount: short,
@@ -581,8 +578,8 @@ class PracticeDiagnosticEngine {
       low = flatCount.clamp(0, limit - good - high);
     }
     final heard = good + high + low;
-    final accuracy = heard == 0 ? 0 : (100 * good / heard).round();
-    final coverage = total == 0 ? 0 : (100 * heard / total).round();
+    final accuracy = performancePercent(good, heard);
+    final coverage = performancePercent(heard, total);
     final grade = switch (heard) {
       0
           when feedback.stabilityScore != null ||

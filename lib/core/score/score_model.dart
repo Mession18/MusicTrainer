@@ -9,6 +9,12 @@ import 'tempo_map.dart';
 export 'note_expression.dart';
 export 'tempo_map.dart';
 
+/// Reserve 100% for an exact match, even on a 200+ note score.
+int performancePercent(int hits, int total) {
+  if (total <= 0) return 0;
+  return hits == total ? 100 : (100 * hits / total).round().clamp(0, 99);
+}
+
 enum ScoreClef {
   bass, // F clef (standard cello)
   tenor, // C clef (higher positions)

@@ -29,16 +29,7 @@ class DailyTask {
   }
 
   bool _coveredBy(PracticeRecord r) =>
-      r.scoreId == score.id &&
-      r.complete &&
-      r.rangeFinished &&
-      r.rangeStart != null &&
-      r.rangeStart! >= 0 &&
-      r.rangeStart! <= start &&
-      r.rangeEnd != null &&
-      r.rangeEnd! >= end &&
-      r.rangeEnd! < score.allNotes.length &&
-      (review == null || review!.measuredIn(r));
+      r.covers(score, start, end) && (review == null || review!.measuredIn(r));
 }
 
 class DailyPlan {
@@ -88,7 +79,8 @@ class DailyPlan {
         title,
         s.teachingFocus,
         s,
-        0,
+        // Match the library's launch range for imported parts with a lead-in.
+        s.importStart ?? 0,
         s.allNotes.length - 1,
         s.tempoBpm,
       );
@@ -104,16 +96,20 @@ class DailyPlan {
           : pending ~/ 4 * 4;
       final warm = studio[first];
       final basic = studio[(first + 1).clamp(0, studio.length - 1)];
-      final practice =
-          studio[(pending < first + 2 ? first + 2 : pending).clamp(
-            0,
-            studio.length - 1,
-          )];
       final review = _focus(
         prior,
         findScore,
         priorReviews ?? NoteReviewBook.generate(prior, findScore),
       );
+      // A recurring review replaces slot two. Keep an unfinished second
+      // lesson accessible even if the same review persists across days.
+      final needBasic = review != null && pending == first + 1;
+      final practice = needBasic
+          ? basic
+          : studio[(pending < first + 2 ? first + 2 : pending).clamp(
+              0,
+              studio.length - 1,
+            )];
       tasks.addAll([
         lesson(warm, '准备练习'),
         review ?? lesson(basic, '基本功'),

@@ -9,7 +9,9 @@ import '../core/audio/tone_audio_service.dart';
 
 /// Scope recorder requests, startup callbacks and reference tones to this page.
 mixin AudioPage<T extends StatefulWidget> on State<T> {
-  final _recorder = AudioRecorderService();
+  AudioRecorderService get inputService => AudioRecorderService();
+  ToneAudioService get toneService => ToneAudioService();
+  late final _recorder = inputService;
   final _lease = Object();
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<NoteInfo?>? _pitch;
@@ -21,7 +23,7 @@ mixin AudioPage<T extends StatefulWidget> on State<T> {
   int _muteUntil = 0;
   bool get previewing => DateTime.now().millisecondsSinceEpoch < _muteUntil;
   ToneAudioService? _tones;
-  ToneAudioService get tones => _tones ??= ToneAudioService();
+  ToneAudioService get tones => _tones ??= toneService;
   void onPitch(NoteInfo? note);
   void onInterrupted();
 
@@ -35,14 +37,17 @@ mixin AudioPage<T extends StatefulWidget> on State<T> {
     );
   }
 
-  Future<bool> startMic({void Function(Uint8List)? onPcm}) async {
+  Future<bool> startMic({
+    void Function(Uint8List)? onPcm,
+    bool keyboard = false,
+  }) async {
     if (micBusy || listening) return false;
     final request = ++_generation;
     setState(() {
       micBusy = true;
       audioError = null;
     });
-    final ok = await _recorder.start(_lease, onPcm: onPcm);
+    final ok = await _recorder.start(_lease, onPcm: onPcm, keyboard: keyboard);
     if (!mounted || request != _generation) return false;
     setState(() {
       micBusy = false;
@@ -77,6 +82,7 @@ mixin AudioPage<T extends StatefulWidget> on State<T> {
     _state = null;
     unawaited(_recorder.stop(_lease));
     _tones?.stop();
+    _tones = null;
   }
 
   Future<void> preview(

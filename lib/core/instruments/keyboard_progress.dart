@@ -46,11 +46,15 @@ class KeyboardProgress extends ChangeNotifier {
                 last: last,
                 reviewBar: bar,
               );
+              continue;
             }
           }
+          // Keep readable results, but don't overwrite an unknown or damaged
+          // entry when the next session finishes.
+          temporary = true;
         }
       }
-      _file = file;
+      if (!temporary) _file = file;
     } on Object {
       // Avoid replacing unreadable data.
       temporary = true;

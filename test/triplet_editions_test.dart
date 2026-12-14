@@ -16,21 +16,27 @@ import 'package:cello_practice/ui/suzuki_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-PracticeRecord _take(MusicalScore s, int start, int end) => PracticeRecord(
-  id: s.id,
-  scoreId: s.id,
-  scoreTitle: s.title,
-  stageLevel: s.stageLevel,
-  timestamp: DateTime.now(),
-  durationSeconds: 15,
-  totalNotes: 6,
-  inTuneNotes: 5,
-  accuracy: 83,
-  rangeStart: start,
-  rangeEnd: end,
-  reviewStart: start,
-  reviewEnd: end,
-);
+PracticeRecord _take(MusicalScore s, int start, int end) {
+  final count = s.allNotes
+      .getRange(start, end + 1)
+      .where((n) => !n.isRest)
+      .length;
+  return PracticeRecord(
+    id: s.id,
+    scoreId: s.id,
+    scoreTitle: s.title,
+    stageLevel: s.stageLevel,
+    timestamp: DateTime.now(),
+    durationSeconds: 15,
+    totalNotes: count,
+    inTuneNotes: count - 1,
+    accuracy: ((count - 1) * 100 / count).round(),
+    rangeStart: start,
+    rangeEnd: end,
+    reviewStart: start,
+    reviewEnd: end,
+  );
+}
 
 Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.ensureVisible(f);

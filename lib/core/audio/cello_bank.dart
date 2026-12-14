@@ -73,7 +73,11 @@ class CelloBank {
     }
     final midi = 69 + 12 * math.log(frequency / 440) / math.ln2;
     final root = ((midi - _first) / 3).round().clamp(0, _takes.length ~/ 4 - 1);
-    final slot = root * 4 + (variant & 1);
+    // The first D#5 violin take beats against a second pitch and its
+    // fundamental sits about 30 cents flat. Use the clean alternate of the
+    // same articulation for D5–E5. The cello and viola banks are unchanged.
+    final alternate = _first == 54 && _first + root * 3 == 75 ? 1 : variant & 1;
+    final slot = root * 4 + alternate;
     final take = _takes[slot + (short && frames / rate < .36 ? 2 : 0)];
     return CelloVoice._(
       take,

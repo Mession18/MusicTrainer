@@ -57,7 +57,11 @@ class AudioRecorderService {
     return result;
   }
 
-  Future<bool> start(Object owner, {void Function(Uint8List)? onPcm}) {
+  Future<bool> start(
+    Object owner, {
+    void Function(Uint8List)? onPcm,
+    bool keyboard = false,
+  }) {
     if (identical(owner, _owner)) {
       if (_starting != null) return _starting!;
       if (state == AudioServiceState.recording) return Future.value(true);
@@ -105,11 +109,10 @@ class AudioRecorderService {
                 }
               }
             });
-            _worker = await Isolate.spawn(
-              _listen,
+            _worker = await Isolate.spawn(_listen, (
               port.sendPort,
-              onError: port.sendPort,
-            );
+              keyboard,
+            ), onError: port.sendPort);
             final sink = await ready.future.timeout(const Duration(seconds: 4));
             if (!valid()) return false;
             final stream = await _input.startStream(
@@ -220,9 +223,10 @@ class AudioRecorderService {
     }
   }
 
-  static void _listen(SendPort out) {
+  static void _listen((SendPort, bool) config) {
+    final (out, keyboard) = config;
     final input = ReceivePort();
-    final processor = PcmPitchProcessor();
+    final processor = PcmPitchProcessor(keyboard: keyboard);
     out.send(input.sendPort);
     input.listen((data) {
       if (data is Uint8List) {
@@ -238,7 +242,9 @@ class AudioRecorderService {
 
 /// Keep odd trailing bytes across chunks and use a 50% overlapping YIN window.
 class PcmPitchProcessor {
-  final _detector = YinPitchDetector();
+  PcmPitchProcessor({bool keyboard = false})
+    : _detector = YinPitchDetector(keyboard: keyboard);
+  final YinPitchDetector _detector;
   final _buffer = Int16List(2048);
   int _pos = 0;
   int? _low;

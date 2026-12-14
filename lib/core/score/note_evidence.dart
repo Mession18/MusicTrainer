@@ -17,14 +17,26 @@ class NoteEvidence {
   int? _heldMidi;
   int _released = 0;
 
+  // Advancing through a written rest does not establish that a held
+  // pitch was released. Listen for the break, without grading the rest.
+  void observeRest(int? midi) {
+    if (_heldMidi != null) _release(midi != _heldMidi);
+  }
+
+  void _release(bool away) {
+    if (away) {
+      if (++_released >= 2) _heldMidi = null;
+    } else {
+      _released = 0;
+    }
+  }
+
+  bool holds(int midi) => _heldMidi == midi;
+
   bool add(int midi, double? cents, {required bool wait}) {
     if (cents != null && !cents.isFinite) cents = null;
     if (wait && _heldMidi == midi) {
-      if (cents == null || cents.abs() > 60) {
-        if (++_released >= 2) _heldMidi = null;
-      } else {
-        _released = 0;
-      }
+      _release(cents == null || cents.abs() > 60);
       return false;
     }
     _heldMidi = null;
