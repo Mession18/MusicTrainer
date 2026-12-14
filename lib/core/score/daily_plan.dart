@@ -9,6 +9,7 @@ class DailyTask {
   final int start, end;
   final double bpm;
   final bool loop;
+  final NoteReview? review;
 
   const DailyTask(
     this.title,
@@ -18,6 +19,7 @@ class DailyTask {
     this.end,
     this.bpm, {
     this.loop = false,
+    this.review,
   });
 
   String get bars {
@@ -35,7 +37,8 @@ class DailyTask {
       r.rangeStart! <= start &&
       r.rangeEnd != null &&
       r.rangeEnd! >= end &&
-      r.rangeEnd! < score.allNotes.length;
+      r.rangeEnd! < score.allNotes.length &&
+      (review == null || review!.measuredIn(r));
 }
 
 class DailyPlan {
@@ -59,6 +62,7 @@ class DailyPlan {
     required DateTime now,
     required List<PracticeRecord> records,
     required MusicalScore? Function(String) findScore,
+    NoteReviewBook? priorReviews,
     String? choice,
   }) {
     final day = dayOf(now);
@@ -87,7 +91,11 @@ class DailyPlan {
       first.score.tempoBpm,
     );
     final focus =
-        _focus(prior, findScore) ??
+        _focus(
+          prior,
+          findScore,
+          priorReviews ?? NoteReviewBook.generate(prior, findScore),
+        ) ??
         DailyTask(
           '换弦与节拍',
           '从 A 弦逐根回到 C 弦，每音两拍。最后的低音 C 拉足四拍。',
@@ -151,10 +159,29 @@ class DailyPlan {
   static DailyTask? _focus(
     List<PracticeRecord> prior,
     MusicalScore? Function(String) findScore,
+    NoteReviewBook reviews,
   ) {
+    if (reviews.pending.firstOrNull case final review?) {
+      return DailyTask(
+        '错音复习',
+        '${review.location}。已有 ${review.days} 天出现${review.skill.label}问题，上次${review.observation}。${review.tip}',
+        review.score,
+        review.start,
+        review.end,
+        review.bpm,
+        review: review,
+      );
+    }
     for (final r in prior.take(5)) {
       final score = findScore(r.scoreId);
       if (score == null) continue;
+      // Don't immediately resurrect a corrected issue through an older
+      // whole-bar recommendation from the same attempt.
+      if (reviews.improved.any(
+        (item) => r.timestamp.isBefore(item.improvedAt!) && item.flaggedIn(r),
+      )) {
+        continue;
+      }
       final review = _valid(score, r.reviewStart, r.reviewEnd);
       final issue = r.primaryWeakness ?? '';
       final scores = {

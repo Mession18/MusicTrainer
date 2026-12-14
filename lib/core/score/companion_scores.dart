@@ -246,7 +246,7 @@ abstract final class CompanionScores {
       '舞会开场 · 弱起与轻落',
       'C Major',
       84,
-      '弱起的两音都在同一拍里。每小节第一音落稳，最后一拍提前想好下一小节的落音。',
+      '两次弱起都占一拍。上弓连 G、B，下弓落到 C。第 5 小节先把 G 拉足两拍，再上弓连 D、E，下弓落到 F。',
       'G2e B2e | C3 E3 G3e E3e | F3 D3 B2e D3e | E3e F3e G3 A3 | G3h D3e E3e |'
           'F3 A3 C4e A3e | G3 E3 D3e F3e | E3 D3 G2 | C3h.',
       meter: 3,
@@ -333,10 +333,20 @@ abstract final class CompanionScores {
       'E 小调 · 宽广与流动',
       'E Minor',
       70,
-      '前四小节用长弓听升 D 到 E 的半音。后四小节一拍两音，和前段保持同样的拍速。',
+      '先拍稳四拍。开头两拍一弓，第 4 小节第四拍停弓，心里继续数。第 5 小节开始一拍两音。听第 3、7 小节结尾的升 D 怎样走半音到 E。',
       'E3h B3h | C4 B3 A3 G3 | F#3h D#3h | E3h. R |'
           'E3e F#3e G3e A3e B3e C4e B3e A3e | G3e E3e F#3e D#3e E3e G3e B3e E4e |'
           'D#4e B3e C4e A3e G3e E3e F#3e D#3e | E3w',
+      notePositions: const {
+        // Resolve D sharp to E with 1–2 in half position both times.
+        (3, 1): CelloPosition.half,
+        (4, 1): CelloPosition.half,
+        (6, 3): CelloPosition.half,
+        (6, 8): CelloPosition.third,
+        (7, 1): CelloPosition.third,
+        (7, 7): CelloPosition.half,
+        (8, 1): CelloPosition.half,
+      },
     ),
     StudyNotation.score(
       5,
@@ -344,9 +354,20 @@ abstract final class CompanionScores {
       '长线条 · 四小节的呼吸',
       'F Major',
       56,
-      '第 1 小节从 F 出发，到第三小节的高音 D 再放宽弓速。换弓时听旋律能否接上。',
+      '把四小节哼成一句。开头的 F 拉两拍，再移到 D 弦三把拉 G、A、降 B、A，附点降 B 占一拍半。第 5 小节用空弦 A 接半把一指降 B，比较同一对音在两根弦上的音色。',
       'F3h G3 A3 | Bb3. A3e G3 F3 | A3 C4 D4h | C4h. R |'
           'C4h A3 Bb3 | G3. A3e F3 D3 | G3 Bb3 A3 G3 | F3w',
+      notePositions: const {
+        (1, 2): CelloPosition.third,
+        (1, 3): CelloPosition.third,
+        (2, 1): CelloPosition.third,
+        (2, 2): CelloPosition.third,
+        // Keep all four quarter notes on D before dropping back to F.
+        (7, 1): CelloPosition.third,
+        (7, 2): CelloPosition.third,
+        (7, 3): CelloPosition.third,
+        (7, 4): CelloPosition.third,
+      },
     ),
     StudyNotation.score(
       6,

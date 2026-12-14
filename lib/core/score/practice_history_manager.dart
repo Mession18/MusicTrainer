@@ -11,6 +11,10 @@ import 'repertoire_scores.dart';
 import 'study_scores.dart';
 import 'sample_scores.dart';
 import 'score_model.dart';
+import 'practice_diagnostic_engine.dart';
+import '../audio/note_converter.dart';
+
+part 'note_review.dart';
 
 /// Single practice session record
 class PracticeRecord {
@@ -34,6 +38,7 @@ class PracticeRecord {
   final int? rangeStart, rangeEnd;
   final bool rangeFinished;
   final double? tempoBpm;
+  final NoteReviewSummary? noteReview;
 
   const PracticeRecord({
     required this.id,
@@ -57,6 +62,7 @@ class PracticeRecord {
     this.rangeEnd,
     this.rangeFinished = true,
     this.tempoBpm,
+    this.noteReview,
     int? recognizedNotes,
   }) : recognizedNotes = recognizedNotes ?? totalNotes;
 
@@ -83,6 +89,7 @@ class PracticeRecord {
     'rangeEnd': rangeEnd,
     'rangeFinished': rangeFinished,
     'tempoBpm': tempoBpm,
+    if (noteReview != null) 'noteReview': noteReview!.toJson(),
   };
 
   factory PracticeRecord.fromJson(Map<String, dynamic> json) => PracticeRecord(
@@ -108,6 +115,7 @@ class PracticeRecord {
     rangeEnd: json['rangeEnd'] as int?,
     rangeFinished: json['rangeFinished'] as bool? ?? false,
     tempoBpm: (json['tempoBpm'] as num?)?.toDouble(),
+    noteReview: NoteReviewSummary._read(json['noteReview']),
   );
 }
 
@@ -148,6 +156,16 @@ class PracticeHistoryManager {
   final ValueNotifier<int> changeNotifier = ValueNotifier<int>(0);
   String? storageWarning;
   List<PracticeRecord> get records => List.unmodifiable(_records);
+  int _reviewVersion = -1;
+  late NoteReviewBook _noteReviews;
+  NoteReviewBook get noteReviews {
+    if (_reviewVersion != changeNotifier.value) {
+      _noteReviews = NoteReviewBook.generate(_records, findScore);
+      _reviewVersion = changeNotifier.value;
+    }
+    return _noteReviews;
+  }
+
   List<MusicalScore> get importedScores => List.unmodifiable(_imports.values);
   Future<void> get pendingWrites => _saving;
 

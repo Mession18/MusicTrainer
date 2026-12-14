@@ -9,6 +9,7 @@ import 'package:cello_practice/ui/daily_plan_screen.dart';
 import 'package:cello_practice/ui/home_screen.dart';
 import 'package:cello_practice/ui/practice_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _today = DateTime(2026, 12, 14, 8);
@@ -331,15 +332,22 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp(),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (call) async {
+          expect(call.method, 'getApplicationSupportDirectory');
+          return dir!.path;
+        },
+      );
       await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('每日计划'), 100);
       await tester.pumpAndSettle();
       expect(find.text('每日计划').hitTestable(), findsOneWidget);
-      final dir = await tester.runAsync(
-        () => Directory.systemTemp.createTemp(),
-      );
-      addTearDown(() => dir!.delete(recursive: true));
       final history = PracticeHistoryManager.inDirectory(dir!);
       final imported = await tester.runAsync(() => _import(history));
       final store = DailyPlanStore(history);

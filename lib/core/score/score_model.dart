@@ -22,6 +22,12 @@ class ScoreNote {
 
   /// Continues the preceding note at the same pitch, without a new attack.
   final bool tiedFromPrevious;
+
+  /// Index within an equal-valued 3:2 triplet (including rests). Playback
+  /// and analysis always use the performed duration, not the printed value.
+  final int? tripletIndex;
+  double get writtenBeats =>
+      tripletIndex == null ? durationBeats : durationBeats * 1.5;
   final ScoreClef clef;
   final String? accidental; // '#', 'b', null
   final CelloFingering? recommendedFingering;
@@ -54,6 +60,7 @@ class ScoreNote {
     required this.measureNumber,
     this.isRest = false,
     this.tiedFromPrevious = false,
+    this.tripletIndex,
     this.clef = ScoreClef.bass,
     String? accidental,
     CelloFingering? fingering,

@@ -341,6 +341,42 @@ class MidiParser {
     return output;
   }
 
+  // MIDI has no printed tuplet brackets. Require the original key lengths
+  // and attacks to match exactly, before gap closing or overlap trimming.
+  bool _triplet(
+    List<_Event> raw,
+    List<_Event> melody,
+    int index,
+    double barStart,
+    double barEnd,
+  ) {
+    if (index + 2 >= melody.length) return false;
+    final onset = melody[index].start;
+    final ticks = melody[index].end - onset;
+    // Equal 16ths, eighths, quarters or halves in the time of two.
+    if (ticks * 6 % _division != 0 ||
+        !const {1, 2, 4, 8}.contains(ticks * 6 ~/ _division)) {
+      return false;
+    }
+    final group = ticks * 3;
+    final offset = (onset - barStart * _division) / group;
+    if (offset < -1e-8 ||
+        (offset - offset.round()).abs() > 1e-8 ||
+        onset + group > barEnd * _division + 1e-8) {
+      return false;
+    }
+    for (var i = 0; i < 3; i++) {
+      final e = melody[index + i];
+      if (raw[index + i] != e ||
+          e.pedal ||
+          e.start != onset + i * ticks ||
+          e.end - e.start != ticks) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   ImportPart _render(_Line line, String choice, String label) {
     final events = _melody(line, choice);
     final low = events.map((e) => e.pitch).reduce(math.min);
@@ -424,7 +460,7 @@ class MidiParser {
       final bar = bars.length + 1;
       final notes = <ScoreNote>[];
       var cursor = start;
-      void emit(double end, int? pitch, {bool tie = false}) {
+      void emit(double end, int? pitch, {bool tie = false, int? tripletIndex}) {
         if (end <= cursor + 1e-8) return;
         if (end - cursor < 1 / 4096) {
           throw const FormatException('这条旋律有过短的音符或休止，请先在制谱软件中量化。');
@@ -439,6 +475,7 @@ class MidiParser {
             octave: pitch == null ? 0 : midi ~/ 12 - 1,
             isRest: pitch == null,
             tiedFromPrevious: tie,
+            tripletIndex: tripletIndex,
             durationBeats: end - cursor,
             startBeat: cursor,
             measureNumber: bar,
@@ -447,12 +484,23 @@ class MidiParser {
         cursor = end;
       }
 
+      int triplet = -3;
       while (at < events.length) {
         final e = events[at];
         final t = e.start / _division, end = e.end / _division;
         if (t >= limit - 1e-8) break;
         emit(t, null);
-        emit(math.min(end, limit), e.pitch, tie: t < start - 1e-8);
+        if (choice == 'solo' &&
+            at >= triplet + 3 &&
+            _triplet(line.events, events, at, start, limit)) {
+          triplet = at;
+        }
+        emit(
+          math.min(end, limit),
+          e.pitch,
+          tie: t < start - 1e-8,
+          tripletIndex: at < triplet + 3 ? at - triplet : null,
+        );
         if (end > limit + 1e-8) break;
         at++;
       }

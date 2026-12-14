@@ -187,6 +187,17 @@ class DailyPlanScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(task.cue),
+            if (task.review != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  done ? '已完成复测，去成长档案查看改善情况。' : '跟拍拉完整段，测到目标项才计入今天的复习。',
+                  style: const TextStyle(
+                    color: Color(0xff476758),
+                    fontSize: 13,
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
@@ -210,7 +221,13 @@ class DailyPlanScreen extends StatelessWidget {
                   ),
                 ),
                 icon: Icon(done ? Icons.replay : Icons.play_arrow_rounded),
-                label: Text(done ? '再练一遍' : '进入练习'),
+                label: Text(
+                  done
+                      ? '再练一遍'
+                      : task.review != null
+                      ? '跟拍复测'
+                      : '进入练习',
+                ),
               ),
             ),
           ],

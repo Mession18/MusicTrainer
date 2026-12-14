@@ -155,6 +155,10 @@ const _innerPickups = {('cp_skip', 4): .5, ('study_1007a', 16): 1.5};
 // Split leaps that skip a string, or free the left hand to change position.
 // Mandatory breaks at rests, repeated pitches and phrase boundaries still win.
 const _barBowings = <String, Map<int, Set<int>>>{
+  'cp_bounce': {
+    3: {1, 2, 3, 4}, // B–D across strings; both pickups now start up-bow
+    7: {1, 3}, // two bows on D leave the last C a down-bow
+  },
   'cp_sonata': {
     3: {1, 3, 4, 5, 6, 7}, // C–E and D–B around the shift on A
     4: {1, 3}, // E–D together, then two beats on G before the descent
@@ -175,6 +179,15 @@ const _barBowings = <String, Map<int, Set<int>>>{
     17: {1, 3, 4, 5},
     18: {1, 3, 4, 5},
     23: {1, 2, 3, 5}, // G string to A, skipping D
+  },
+  'cp_minor': {
+    2: {1, 3}, // the slow opening changes bow every two beats
+    6: {1, 3, 5, 7, 8}, // release B before moving to high E
+    7: {1, 2, 3, 5, 7}, // return to B on a fresh bow
+  },
+  'study_rondo': {
+    7: {1}, // one long stroke for the ascent
+    8: {1, 2, 3}, // three separate strokes turn back to the down-bow theme
   },
 };
 
@@ -385,7 +398,10 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
     _Stroke.separate,
     [(4, '每拍两次分弓，换弓不加重'), (8, '上行再回落，最后的 G 拉两拍')],
   ),
-  'cp_bounce': (_Stroke.pairs, [(5, '两颗弱起一弓，第一拍换弓'), (9, '带上前一小节的 D、E 再起句')]),
+  'cp_bounce': (
+    _Stroke.pairs,
+    [(5, '上弓连空弦 G、三指 B，下弓落在四指 C'), (9, '第 5 小节末上弓连 D、E，下弓落在二指 F')],
+  ),
   'cp_lullaby': (
     _Stroke.pairs,
     [
@@ -491,5 +507,31 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
   'study_lament': (
     _Stroke.longPairs,
     [(4, '两拍的 G 接一拍 F，第三小节附点 C 连降 B'), (8, '第 7 小节留在 G 弦二把，四、二指连弓，换弓再按四指')],
+  ),
+  'cp_minor': (
+    _Stroke.pairs,
+    [
+      (2, '每两拍换弓，第二小节连 C、B，再连空弦 A、四指 G'),
+      (4, 'D 弦半把四指升 F、一指升 D，二指 E 拉三拍再停一拍'),
+      (6, '每拍两个短音，第 6 小节末从一指 B 换弓到三把三指 E'),
+      (8, '上弓拉高音升 D，换弓回一把 B。末尾半把一指升 D 接二指 E'),
+    ],
+  ),
+  'cp_line': (
+    _Stroke.longPairs,
+    [
+      (4, 'D 弦三把连 G、A，下一弓连降 B、A。高音 D 两拍，C 三拍'),
+      (8, '第 7 小节 D 弦三把一、四指连弓，再连三、一指。回一把拉足四拍 F'),
+    ],
+  ),
+  'study_rondo': (
+    _Stroke.pairs,
+    [
+      (2, '主题从空弦 D 下弓起，借空弦 A 移到 D 弦二把二指 G'),
+      (4, '第一段插句在 G 弦二把连一指 B、四指 D，末音空弦 A 拉一拍'),
+      (6, '主题第一次回来，二把一指升 F 连四指 A，再换弓到二指 G'),
+      (8, '第二段插句用一弓上行 E、升 F、G、A，接三弓 B、G、高音 D'),
+      (10, '从高音 D 回到低八度的空弦 D，重现主题，末音 G 留一拍'),
+    ],
   ),
 };

@@ -23,14 +23,19 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     super.dispose();
   }
 
-  Future<void> _import() async {
+  Future<void> _import({bool example = false}) async {
     setState(() => _isImporting = true);
     try {
-      final score = await pickPracticeScore(context);
+      var piano = false;
+      final score = await pickPracticeScore(
+        context,
+        example: example,
+        onPiano: (enabled) => piano = enabled,
+      );
       if (!mounted || score == null) return;
       _search.clear();
       _stage = '我的导入';
-      _open(score);
+      _open(score, piano: piano);
     } catch (error) {
       if (!mounted) return;
       final detail = error is FormatException
@@ -77,13 +82,14 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     }
   }
 
-  void _open(MusicalScore score) {
+  void _open(MusicalScore score, {bool piano = false}) {
     FocusScope.of(context).unfocus();
     Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (_) => PracticeScreen(
           initialScore: score,
+          initialPiano: piano,
           initialRangeStart: score.importStart,
         ),
       ),
@@ -191,6 +197,24 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
+                  if (_stage == '我的导入' && query.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Material(
+                        color: const Color(0xffdceee3),
+                        borderRadius: BorderRadius.circular(16),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          leading: const Icon(Icons.piano_outlined),
+                          title: const Text('试试示例曲《柳岸》'),
+                          subtitle: const Text('三连音与钢琴伴奏 · 8 小节'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _isImporting
+                              ? null
+                              : () => _import(example: true),
+                        ),
+                      ),
+                    ),
                   if (filtered.isEmpty) ...[
                     const SizedBox(height: 30),
                     const Icon(

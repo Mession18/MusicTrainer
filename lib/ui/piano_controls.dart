@@ -9,7 +9,7 @@ class PianoMix {
   bool get enabled => style != PianoStyle.off;
 
   String get label => switch (style) {
-    PianoStyle.original => '原轨钢琴',
+    PianoStyle.original => '原谱钢琴',
     PianoStyle.off => '关闭',
     _ => style.label,
   };
@@ -32,6 +32,9 @@ class PianoControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final original = mix.style == PianoStyle.original;
     final combined = parts.keyboards.length > 1;
+    final xml = parts.score.tags.any(
+      (t) => t == 'MuseScore' || t == 'MusicXML',
+    );
     final key = mix.track ?? parts.defaultTrack;
     final track = parts.tracks.where((t) => t.key == key).firstOrNull;
     final label = track?.label ?? '合奏 · ${parts.keyboards.length} 条钢琴轨';
@@ -93,7 +96,11 @@ class PianoControls extends StatelessWidget {
                           width: width,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text(style.label),
+                            child: Text(
+                              xml && style == PianoStyle.original
+                                  ? '原谱钢琴'
+                                  : style.label,
+                            ),
                           ),
                         ),
                         selected: mix.style == style,
@@ -160,8 +167,11 @@ class PianoControls extends StatelessWidget {
               PianoStyle.off =>
                 parts.tracks.isEmpty
                     ? '根据旋律配和弦，可选整齐落键或逐音展开。'
+                    : xml
+                    ? '可用原谱中的钢琴声部，也可按旋律自动配和弦。'
                     : '可选 MIDI 里的其他音轨，也可按旋律自动配和弦。',
-              PianoStyle.original => '保留所选音轨的和弦和力度，用钢琴音色演奏。',
+              PianoStyle.original =>
+                xml ? '保留原谱钢琴声部的和弦与节奏，只评估你选择的旋律。' : '保留所选音轨的和弦和力度，用钢琴音色演奏。',
               PianoStyle.chords => '自动配和弦，每个有旋律的小节弹一次。请先听示范核对和声。',
               PianoStyle.broken => '按小节自动配和弦，分开弹出和弦音。请先听示范核对和声。',
             },

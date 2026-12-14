@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../core/audio/score_wave.dart';
 import '../core/audio/tone_audio_service.dart';
 import '../core/score/import_part.dart';
+import '../core/score/piano_arrangement.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_import.dart';
 import '../core/score/score_model.dart';
@@ -17,7 +19,31 @@ import 'sheet_music_painter.dart';
 Future<MusicalScore?> pickPracticeScore(
   BuildContext context, {
   bool link = false,
+  bool example = false,
+  ValueChanged<bool>? onPiano,
 }) async {
+  final source = example ? await _example() : await _pickFile(context);
+  if (!context.mounted || source == null) return null;
+  final part = await Navigator.of(context).push<ImportPart>(
+    MaterialPageRoute(
+      builder: (_) => ImportScoreScreen(
+        source: source,
+        link: link,
+        piano: example,
+        onPiano: onPiano,
+      ),
+    ),
+  );
+  if (!context.mounted || part == null) return null;
+  return PracticeHistoryManager().addImport(source, part);
+}
+
+Future<ScoreImport> _example() async {
+  final asset = await rootBundle.load('examples/Willow.musicxml');
+  return ScoreImport.read(Uint8List.sublistView(asset), 'Willow.musicxml');
+}
+
+Future<ScoreImport?> _pickFile(BuildContext context) async {
   final mobile =
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
@@ -36,21 +62,21 @@ Future<MusicalScore?> pickPracticeScore(
   if ((await file.length() ?? 0) > ScoreImport.maxBytes) {
     throw const FormatException('文件超过 12 MB，请按乐章拆分再试。');
   }
-  final source = await ScoreImport.read(await file.readAsBytes(), file.name);
-  if (!context.mounted) return null;
-  final part = await Navigator.of(context).push<ImportPart>(
-    MaterialPageRoute(
-      builder: (_) => ImportScoreScreen(source: source, link: link),
-    ),
-  );
-  if (!context.mounted || part == null) return null;
-  return PracticeHistoryManager().addImport(source, part);
+  return ScoreImport.read(await file.readAsBytes(), file.name);
 }
 
 class ImportScoreScreen extends StatefulWidget {
   final ScoreImport source;
   final bool link;
-  const ImportScoreScreen({super.key, required this.source, this.link = false});
+  final bool piano;
+  final ValueChanged<bool>? onPiano;
+  const ImportScoreScreen({
+    super.key,
+    required this.source,
+    this.link = false,
+    this.piano = false,
+    this.onPiano,
+  });
   @override
   State<ImportScoreScreen> createState() => _ImportScoreState();
 }
@@ -61,6 +87,10 @@ class _ImportScoreState extends State<ImportScoreScreen> {
   late final List<StreamSubscription<dynamic>> _listeners;
   late ImportPart part = _preferred();
   MusicalScore get score => part.score!;
+  late PianoArrangement parts = PianoArrangement(score);
+  late bool piano = widget.piano && parts.keyboards.isNotEmpty;
+  int _triplets() => score.allNotes.where((n) => n.tripletIndex == 0).length;
+  late int triplets = _triplets();
   late int index = _first;
   late int _first = score.allNotes.indexWhere((n) => !n.isRest);
   late int _end = _previewEnd();
@@ -160,6 +190,8 @@ class _ImportScoreState extends State<ImportScoreScreen> {
       startIndex: _first,
       endIndex: _end,
       expressive: true,
+      piano: piano ? parts.notes(PianoStyle.original) : const [],
+      pianoVolume: .7,
       volume: .82,
     );
     if (mounted && token == _revision && !ok) {
@@ -241,6 +273,9 @@ class _ImportScoreState extends State<ImportScoreScreen> {
     if (!mounted || result == null) return;
     setState(() {
       part = result;
+      parts = PianoArrangement(score);
+      piano = false;
+      triplets = _triplets();
       _first = score.allNotes.indexWhere((n) => !n.isRest);
       _end = _previewEnd();
       index = _first;
@@ -361,6 +396,26 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                           ],
                         ),
                       ),
+                      if (parts.keyboards.isNotEmpty)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('加入原谱钢琴'),
+                          subtitle: Text(
+                            widget.link ? '仅用于试听' : '试听与本次练习生效，建议戴耳机',
+                          ),
+                          value: piano,
+                          onChanged: (on) {
+                            _stop();
+                            setState(() => piano = on);
+                          },
+                        ),
+                      if (triplets > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            '共 $triplets 组三连音。标有 3 的地方，把原来两个音的时间均分成三份。',
+                          ),
+                        ),
                       const SizedBox(height: 14),
                       if (part.notice case final message?)
                         Padding(
@@ -396,6 +451,7 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                   child: FilledButton.icon(
                     onPressed: () {
                       _stop();
+                      widget.onPiano?.call(piano);
                       Navigator.pop(context, part);
                     },
                     icon: Icon(

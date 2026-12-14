@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'daily_plan.dart';
 import 'practice_history_manager.dart';
+import 'score_model.dart';
 
 /// Only a manual score choice needs storing. Progress always comes from the
 /// practice history, even after closing the app in the middle of a lesson.
@@ -16,6 +17,9 @@ class DailyPlanStore extends ChangeNotifier {
   File? _file;
   Future<void> _writes = Future.value();
   late DailyPlan plan;
+  List<PracticeRecord>? _earlier;
+  List<MusicalScore>? _imports;
+  NoteReviewBook? _earlierReviews;
   Timer? _rollover;
   ({DateTime day, String score})? _choice;
   bool _disposed = false;
@@ -31,9 +35,22 @@ class DailyPlanStore extends ChangeNotifier {
   void refresh() {
     final now = _now();
     final day = DailyPlan.dayOf(now);
+    // A loop can add a record every few seconds. Reuse prior-day note
+    // analysis until those takes or the available source scores change.
+    final records = history.records;
+    final earlier = records
+        .where((r) => r.noteReview != null && r.timestamp.isBefore(day))
+        .toList();
+    final imports = history.importedScores;
+    if (!listEquals(_earlier, earlier) || !listEquals(_imports, imports)) {
+      _earlier = earlier;
+      _imports = imports;
+      _earlierReviews = NoteReviewBook.generate(earlier, history.findScore);
+    }
     plan = DailyPlan.generate(
       now: now,
-      records: history.records,
+      records: records,
+      priorReviews: _earlierReviews,
       findScore: history.findScore,
       choice: _choice?.day == day ? _choice?.score : null,
     );

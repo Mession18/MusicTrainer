@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/audio/note_converter.dart';
+import '../core/audio/latency_calibration.dart';
 import '../core/audio/practice_take.dart';
 import '../core/audio/score_wave.dart';
 import '../core/score/note_evidence.dart';
@@ -17,6 +18,7 @@ import '../core/score/score_model.dart';
 import 'audio_page.dart';
 import 'fingerboard_widget.dart';
 import 'phrase_picker.dart';
+import 'piano_controls.dart';
 import 'practice_report_dialog.dart';
 import 'practice_settings.dart';
 import 'sheet_music_painter.dart';
@@ -36,6 +38,7 @@ class PracticeScreen extends StatefulWidget {
   final int initialIndex;
   final int? initialRangeStart, initialRangeEnd;
   final bool initialLoop;
+  final bool initialPiano;
   final bool resumeStepByStep;
   final double? initialTempo;
   const PracticeScreen({
@@ -46,6 +49,7 @@ class PracticeScreen extends StatefulWidget {
     this.initialRangeStart,
     this.initialRangeEnd,
     this.initialLoop = false,
+    this.initialPiano = false,
     this.resumeStepByStep = false,
     this.initialTempo,
   });
@@ -79,6 +83,9 @@ class _PracticeScreenState extends State<PracticeScreen>
       notes.length - 1,
     ),
     loop: widget.initialLoop,
+    piano: widget.initialPiano && score.pianoSources.keyboard.isNotEmpty
+        ? const PianoMix(style: PianoStyle.original)
+        : const PianoMix(),
   );
   late int index = widget.initialIndex.clamp(options.start, options.end);
   PracticeDiagnosticReport? _previousReport, _returnReport;
@@ -143,6 +150,8 @@ class _PracticeScreenState extends State<PracticeScreen>
   late double beat = target.startBeat;
   final evidence = NoteEvidence();
   final watch = Stopwatch();
+  final _aligned = AlignedScoreClock();
+  int get _offset => (demo || wait) ? 0 : LatencySettings.instance.delayMs;
   final take = PracticeTake();
   final points = <PitchTrajectoryPoint>[];
   final candles = <int, NotePitchCandle>{};
@@ -198,6 +207,7 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   void _stop() {
     revision++;
+    _aligned.clear();
     watch.stop();
     positions?.cancel();
     completion?.cancel();
@@ -286,7 +296,9 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (!demo) {
       final ok = await startMic(
         onPcm: (bytes) {
-          if (live && options.replay && !previewing) take.add(bytes);
+          if (live && _aligned.accepting && options.replay && !previewing) {
+            take.add(bytes);
+          }
         },
       );
       if (!valid(ticket)) return;
@@ -323,10 +335,10 @@ class _PracticeScreenState extends State<PracticeScreen>
       if (!valid(ticket)) return;
       setState(() => phase = _Phase.preparing);
       positions = tones.onScorePositionChanged.listen((pos) {
-        if (valid(ticket) && live) _position(pos);
+        if (valid(ticket) && live) _aligned.schedule(() => _position(pos));
       });
       completion = tones.onScorePlayerComplete.listen((_) {
-        if (valid(ticket) && live) _end();
+        if (valid(ticket) && live) _aligned.schedule(() => _end());
       });
       final ok = await _playFromHere();
       if (!valid(ticket)) return;
@@ -336,6 +348,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         return;
       }
     }
+    _aligned.begin(_offset);
     if (!demo) {
       watch.start();
       _bookmark();
@@ -422,8 +435,8 @@ class _PracticeScreenState extends State<PracticeScreen>
     final previousBeat = beatNumber, previousIndex = index;
     while (at >= target.startBeat + target.durationBeats - 1e-7) {
       if (index == options.end) {
-        // Wait for a native wrap or the player's completion callback.
-        if (!options.loop && index < notes.length - 1) _end();
+        // The file's drain silence does not belong to the last note.
+        if (!options.loop && (!demo || index < notes.length - 1)) _end();
         return;
       }
       _finalizeNote();
@@ -460,7 +473,7 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   @override
   void onPitch(NoteInfo? note) {
-    if (!live || demo) return;
+    if (!live || demo || !_aligned.accepting) return;
     final nextRate = _follower?.observe(
       pitch: note,
       index: index,
@@ -468,7 +481,9 @@ class _PracticeScreenState extends State<PracticeScreen>
       elapsedMs: watch.elapsedMicroseconds / 1000,
       rate: _rate,
     );
-    if (nextRate != null && !_changingRate) unawaited(_adjustRate(nextRate));
+    if (nextRate != null && !_changingRate && tones.scorePlaying) {
+      unawaited(_adjustRate(nextRate));
+    }
     if (target.isRest) return;
     final value = note == null
         ? null
@@ -525,6 +540,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       _handleRest(ticket);
       return;
     }
+    _aligned.clear();
     watch.stop();
     setState(() => phase = _Phase.preparing);
     if (_follower != null) {
@@ -551,6 +567,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         return;
       }
     }
+    _aligned.begin(_offset);
     if (!demo) watch.start();
     setState(() => phase = _Phase.playing);
   }
@@ -614,6 +631,7 @@ class _PracticeScreenState extends State<PracticeScreen>
           adaptive: adaptive,
           stageLevel: score.stageLevel,
           primaryWeakness: report.focusText,
+          noteReview: NoteReviewSummary.fromReport(report),
           reviewStart: report.suggestedStartIndex,
           reviewEnd: report.suggestedEndIndex,
           rangeStart: options.start,
@@ -771,6 +789,8 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   Future<void> _settings({bool pianoFirst = false}) async {
     final resume = live;
+    final oldDelay = _offset;
+    final oldRoute = LatencySettings.instance.active;
     if (busy) _pause();
     final result = await editPractice(
       context,
@@ -797,6 +817,9 @@ class _PracticeScreenState extends State<PracticeScreen>
         _reset();
       }
       if (!reset && changedSpeed && !demo) _clearRound();
+    }
+    if (_offset != oldDelay || oldRoute != LatencySettings.instance.active) {
+      setState(() => _clearRound());
     }
     if (resume) _start(withCount: false);
   }
@@ -971,6 +994,8 @@ class _PracticeScreenState extends State<PracticeScreen>
       BowMark.carry => '连弓 · 不换向',
       BowMark.rest => '停弓',
       null when target.tiedFromPrevious && index > options.start => '延音 · 保持琴声',
+      null when target.tripletIndex != null =>
+        '三连音 · ${target.tripletIndex! + 1}/3',
       null => score.keySignature,
     };
     final location = f == null
@@ -1051,7 +1076,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       _Phase.ready when wait => ('逐音练', '拉准后前进，同音之间稍停顿'),
       _Phase.ready => (
         '准备跟练',
-        '四拍预备 · ${options.track.output(options.piano.enabled)}${adaptive ? " · 智能跟速" : ""}',
+        '四拍预备 · ${options.track.output(options.piano.enabled)}${adaptive ? " · 智能跟速" : ""}${_offset > 0 ? " · ${LatencySettings.instance.active.label}补偿 $_offset ms" : ""}',
       ),
       _Phase.playing when demo => ('示范播放中', '听音高，跟着光标读谱'),
       _Phase.playing when target.isRest => ('休止', '准备下一个音'),

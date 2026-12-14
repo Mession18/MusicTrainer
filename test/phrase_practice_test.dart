@@ -4,6 +4,7 @@ import 'package:cello_practice/core/audio/cello_bank.dart';
 import 'package:cello_practice/core/audio/score_wave.dart';
 import 'package:cello_practice/core/score/phrase_plan.dart';
 import 'package:cello_practice/core/score/practice_history_manager.dart';
+import 'package:cello_practice/core/score/study_books.dart';
 import 'package:cello_practice/ui/history_screen.dart';
 import 'package:cello_practice/ui/practice_screen.dart';
 import 'package:cello_practice/ui/sheet_music_painter.dart';
@@ -84,6 +85,50 @@ void main() {
           );
         }
       }
+    },
+  );
+
+  test(
+    'All 13 book-five loops play their printed strokes and exact beat lengths',
+    () {
+      final bank = _SpyBank();
+      var loops = 0;
+      for (final piece in studyBooks[4].pieces) {
+        for (final id in piece.scores) {
+          final s = history.findScore(id)!;
+          final plan = PhrasePlan.forScore(s)!;
+          for (final phrase in plan.phrases) {
+            bank.strokes.clear();
+            final wave = ScoreWave(
+              score: s,
+              cello: bank,
+              expressive: true,
+              includeMelody: true,
+              includeMetronome: false,
+              loop: true,
+              startIndex: phrase.start,
+              endIndex: phrase.end,
+              tempoBpm: s.tempoBpm,
+            );
+            final frames =
+                (wave.chunks().fold<int>(0, (n, c) => n + c.length) - 44) ~/ 2;
+            final notes = s.allNotes.getRange(phrase.start, phrase.end + 1);
+            final beats = notes.fold(0.0, (n, note) => n + note.durationBeats);
+            expect(frames, (beats * scoreSampleRate * 60 / s.tempoBpm).round());
+            expect(
+              bank.strokes.map((n) => (n.index, n.connected)),
+              [
+                for (var i = phrase.start; i <= phrase.end; i++)
+                  if (!s.allNotes[i].isRest)
+                    (i, plan.marks[i] == BowMark.carry),
+              ],
+              reason: '$id phrase ${phrase.number}',
+            );
+            loops++;
+          }
+        }
+      }
+      expect(loops, 13);
     },
   );
 

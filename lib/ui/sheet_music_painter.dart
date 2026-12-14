@@ -203,6 +203,7 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
 class _StaffIndex {
   final bars = <int>[];
   final naturals = <bool>[];
+  final tripletStarts = <int>{};
   double minY = ScoreCanvasPainter.staffTop - 17;
   double maxY =
       ScoreCanvasPainter.staffTop + 4 * ScoreCanvasPainter.lineSpacing + 17;
@@ -215,7 +216,15 @@ class _StaffIndex {
     final prior = <String, String?>{};
     for (final (index, measure) in score.measures.indexed) {
       prior.clear();
-      for (final n in measure.notes) {
+      for (final (local, n) in measure.notes.indexed) {
+        // Group by notation, including rests. Never infer a tuplet from
+        // quantized MIDI durations or join fragments across a bar line.
+        if (n.tripletIndex == 0 &&
+            local + 2 < measure.notes.length &&
+            measure.notes[local + 1].tripletIndex == 1 &&
+            measure.notes[local + 2].tripletIndex == 2) {
+          tripletStarts.add(bars.length);
+        }
         bars.add(index);
         if (n.isRest) {
           naturals.add(false);
@@ -310,7 +319,8 @@ class ScoreCanvasPainter extends CustomPainter {
     final row = (height / 12).clamp(11.0, 17.0);
     final layout = _layouts[score] ??= _StaffIndex(score);
     final changed = layout.meterChanges;
-    // Leave two extra columns for labels, ties and meter changes at the edges.
+    // The two spare columns include a triplet's first note even when
+    // only the hook over its third note is visible at the left edge.
     var from = 0, until = notes.length;
     final pos = viewport?.positions.singleOrNull;
     if (pos != null && pos.hasPixels && pos.hasViewportDimension) {
@@ -321,7 +331,10 @@ class ScoreCanvasPainter extends CustomPainter {
         (offset + pos.viewportDimension / noteSpacing).ceil() + 3,
       );
     }
-    final top = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
+    final headerBottom = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
+    // A score-wide band avoids collisions with bow arcs and meter changes,
+    // and keeps the staff stationary when a triplet enters the viewport.
+    final top = headerBottom + (layout.tripletStarts.isEmpty ? 0 : row * 1.15);
     final bottom = height - row * 3.15;
     final minY = layout.minY, maxY = layout.maxY;
     final scale = math.min(1.0, (bottom - top) / (maxY - minY));
@@ -363,10 +376,13 @@ class ScoreCanvasPainter extends CustomPainter {
             canvas,
             '$clef ${current.timeSignatureNumerator}/${current.timeSignatureDenominator}',
             x - 26,
-            top - row / 2,
+            headerBottom - row / 2,
             math.min(row - 1, 11),
           );
         }
+      }
+      if (note.tripletIndex == 0 && layout.tripletStarts.contains(i)) {
+        _drawTriplet(canvas, i, headerBottom, row);
       }
       _drawLabels(canvas, note, i, bottom, row);
     }
@@ -412,7 +428,7 @@ class ScoreCanvasPainter extends CustomPainter {
         );
       }
       if (note.isRest) {
-        _drawRest(canvas, x, _ink(note, i), note.durationBeats);
+        _drawRest(canvas, x, _ink(note, i), note.writtenBeats);
         continue;
       }
       _drawNote(canvas, note, x, i, layout.naturals[i], scale);
@@ -445,6 +461,33 @@ class ScoreCanvasPainter extends CustomPainter {
       a.clef != b.clef ||
       a.timeSignatureNumerator != b.timeSignatureNumerator ||
       a.timeSignatureDenominator != b.timeSignatureDenominator;
+
+  void _drawTriplet(Canvas canvas, int first, double top, double row) {
+    // Cutting a practice range through the group does not change the
+    // written rhythm. Dim only groups entirely outside the selected range.
+    final ink = _inside(first) || _inside(first + 1) || _inside(first + 2)
+        ? const Color(0xff173f37)
+        : _outsideInk;
+    final center = _x(first + 1);
+    final left = _x(first) - 7, right = _x(first + 2) + 7;
+    final y = top + row * .55;
+    final hook = row * .36;
+    canvas.drawPath(
+      Path()
+        ..moveTo(left, y + hook)
+        ..lineTo(left, y)
+        ..lineTo(center - 10, y)
+        ..moveTo(center + 10, y)
+        ..lineTo(right, y)
+        ..lineTo(right, y + hook),
+      Paint()
+        ..color = ink
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
+    );
+    _musicLabel(canvas, '3', center, y, math.min(row, 14), color: ink);
+  }
 
   void _drawBows(Canvas canvas, double row) {
     final fill = Paint();
@@ -931,7 +974,7 @@ class ScoreCanvasPainter extends CustomPainter {
       }
     }
 
-    final rhythm = rhythmFor(note.durationBeats);
+    final rhythm = rhythmFor(note.writtenBeats);
     // Long values use open heads. Dots are placed in spaces.
     final headPaint = Paint()
       ..color = noteColor

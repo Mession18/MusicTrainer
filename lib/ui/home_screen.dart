@@ -9,6 +9,8 @@ import 'bowing_screen.dart';
 import 'curriculum_screen.dart';
 import 'daily_plan_screen.dart';
 import 'history_screen.dart';
+import 'latency_screen.dart';
+import '../core/audio/latency_calibration.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
 import 'practice_settings.dart' show tempoLabel;
@@ -362,6 +364,15 @@ class _Tools extends StatelessWidget {
           '空弦调音',
           'A4 = 440 Hz，试听四根空弦',
           () => _open(context, const CelloTunerView()),
+        ),
+        ListenableBuilder(
+          listenable: LatencySettings.instance,
+          builder: (context, _) => _Entry(
+            Icons.sync_alt_rounded,
+            '音频延迟校准',
+            '${LatencySettings.instance.active.label} · 跟拍补偿 ${LatencySettings.instance.delayMs} 毫秒',
+            () => _open(context, const LatencyScreen()),
+          ),
         ),
         _Entry(
           Icons.touch_app_outlined,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'core/audio/latency_calibration.dart';
 import 'core/score/practice_history_manager.dart';
 import 'ui/home_screen.dart';
 import 'core/score/practice_bookmark.dart';
@@ -8,6 +9,7 @@ Future<void> main() async {
   await Future.wait([
     PracticeHistoryManager().initialize(),
     PracticeBookmark.initialize(),
+    LatencySettings.instance.initialize(),
   ]);
   runApp(const CelloPracticeApp());
 }

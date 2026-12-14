@@ -1,0 +1,2 @@
+# Score IDs are derived from the original file bytes on all platforms.
+examples/*.musicxml text eol=lf

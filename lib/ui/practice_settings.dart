@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import '../core/score/score_model.dart';
 import '../core/score/piano_arrangement.dart';
 import 'piano_controls.dart';
+import 'latency_screen.dart';
+import '../core/audio/latency_calibration.dart';
 
 enum CelloTrackMode {
   metronomeOnly('仅节拍器'),
@@ -239,6 +241,23 @@ Future<PracticeOptions?> editPractice(
                                 : '连续换音后，伴奏和谱面随你调整，最多 ±15%。',
                           ),
                         ),
+                      ListenableBuilder(
+                        listenable: LatencySettings.instance,
+                        builder: (context, _) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.sync_alt_rounded),
+                          title: const Text('音频延迟校准'),
+                          subtitle: Text(
+                            '${LatencySettings.instance.active.label} · ${LatencySettings.instance.delayMs} 毫秒',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const LatencyScreen(),
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                     const SizedBox(height: 16),
                     Text(
