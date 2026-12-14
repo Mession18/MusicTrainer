@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/audio/note_converter.dart';
+import '../core/audio/practice_take.dart';
 import '../core/score/pitch_trace.dart';
 import '../core/score/score_model.dart';
 
@@ -19,6 +20,8 @@ class PitchTraceChart extends StatefulWidget {
   final int start, end;
   final PitchTrace current;
   final PitchTrace? previous;
+  final PracticeTake? take;
+  final int? activeIndex;
 
   const PitchTraceChart({
     super.key,
@@ -27,6 +30,8 @@ class PitchTraceChart extends StatefulWidget {
     required this.end,
     required this.current,
     this.previous,
+    this.take,
+    this.activeIndex,
   });
 
   @override
@@ -37,6 +42,17 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
   int? _selected;
 
   @override
+  void initState() {
+    super.initState();
+    _selected = widget.activeIndex;
+  }
+
+  void _inspect(int index) {
+    if (widget.take?.position.value != null) widget.take?.stop();
+    setState(() => _selected = index);
+  }
+
+  @override
   void didUpdateWidget(PitchTraceChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.score != widget.score ||
@@ -45,6 +61,7 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
         oldWidget.current != widget.current) {
       _selected = null;
     }
+    if (widget.activeIndex != null) _selected = widget.activeIndex;
   }
 
   @override
@@ -64,9 +81,13 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
       }
     }
     if (first == null) return const SizedBox.shrink();
-    final selected = _selected ?? first;
+    final candidate = _selected;
+    final selected = candidate != null && candidate >= start && candidate <= end
+        ? candidate
+        : first;
     final previous = compare ? widget.previous : null;
     final note = notes[selected];
+    final profile = note.isRest ? null : widget.current.profile(selected);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -114,8 +135,7 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
                           tooltip: '上一组音符',
                           onPressed: from == start
                               ? null
-                              : () =>
-                                    setState(() => _selected = from - capacity),
+                              : () => _inspect(from - capacity),
                           icon: const Icon(Icons.chevron_left),
                         ),
                         Flexible(
@@ -129,9 +149,7 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
                         ),
                         IconButton(
                           tooltip: '下一组音符',
-                          onPressed: to == end
-                              ? null
-                              : () => setState(() => _selected = to + 1),
+                          onPressed: to == end ? null : () => _inspect(to + 1),
                           icon: const Icon(Icons.chevron_right),
                         ),
                       ],
@@ -166,7 +184,9 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
                         selected: selected == i,
                         current: notes[i].isRest ? null : widget.current[i],
                         previous: notes[i].isRest ? null : previous?[i],
-                        onTap: () => setState(() => _selected = i),
+                        onTap: () => _inspect(i),
+                        index: i,
+                        take: widget.activeIndex == i ? widget.take : null,
                       ),
                     ),
                 ],
@@ -193,6 +213,10 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
                       _Reading(frames: previous[selected], previous: true),
                   ],
                 ),
+              if (profile != null) ...[
+                const SizedBox(height: 6),
+                _PitchDetail(profile, previous?.profile(selected)),
+              ],
               if (clipped) const Text('超过 ±50 音分的点显示在边缘。', style: _tick),
               if (widget.current.truncated || previous?.truncated == true)
                 const Text('轨迹达到记录上限，部分音符未显示。', style: _tick),
@@ -200,6 +224,36 @@ class _PitchTraceChartState extends State<PitchTraceChart> {
           );
         },
       ),
+    );
+  }
+}
+
+class _PitchDetail extends StatelessWidget {
+  final PitchProfile profile;
+  final PitchProfile? previous;
+  const _PitchDetail(this.profile, this.previous);
+
+  @override
+  Widget build(BuildContext context) {
+    final center = profile.centerCents;
+    final drift = profile.driftCents;
+    final gain = profile.improvementFrom(previous);
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      children: [
+        Text('中段偏差 ${center > 0 ? '+' : ''}$center 音分', style: _tick),
+        if (drift != null)
+          Text('音尾比音头${drift > 0 ? '高' : '低'} ${drift.abs()} 音分', style: _tick),
+        if (gain != null)
+          Text(
+            '中段比上轮${gain > 0 ? '更接近' : '更偏离'}目标音 ${gain.abs()} 音分',
+            style: _tick.copyWith(
+              fontWeight: FontWeight.w600,
+              color: gain > 0 ? _green : const Color(0xff854512),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -249,6 +303,8 @@ class _NoteColumn extends StatelessWidget {
   final bool selected;
   final List<double?>? current, previous;
   final VoidCallback onTap;
+  final int index;
+  final PracticeTake? take;
 
   const _NoteColumn({
     super.key,
@@ -257,6 +313,8 @@ class _NoteColumn extends StatelessWidget {
     required this.current,
     required this.previous,
     required this.onTap,
+    required this.index,
+    required this.take,
   });
 
   @override
@@ -276,7 +334,7 @@ class _NoteColumn extends StatelessWidget {
               height: _height,
               child: CustomPaint(
                 key: const ValueKey('trace-plot'),
-                painter: _Plot(current, previous),
+                painter: _Plot(current, previous, index, take),
               ),
             ),
             Container(
@@ -305,7 +363,10 @@ class _NoteColumn extends StatelessWidget {
 
 class _Plot extends CustomPainter {
   final List<double?>? current, previous;
-  const _Plot(this.current, this.previous);
+  final int index;
+  final PracticeTake? take;
+  _Plot(this.current, this.previous, this.index, this.take)
+    : super(repaint: take?.position);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -359,9 +420,35 @@ class _Plot extends CustomPainter {
 
     draw(previous, before: true);
     draw(current, before: false);
+
+    // Only the active note listens for position updates. Missing pitch
+    // frames get a time cursor without inventing an interpolated reading.
+    final playback = take;
+    final frames = current;
+    if (playback == null || frames == null) return;
+    final cursor = playback.cursorAt(playback.position.value);
+    if (cursor == null || cursor.index != index || !cursor.syncTrace) return;
+    final x = 3 + (size.width - 6) * cursor.progress;
+    final marker = Paint()
+      ..color = const Color(0xffad530c)
+      ..strokeWidth = 1.8;
+    canvas.drawLine(Offset(x, 3), Offset(x, size.height - 3), marker);
+    final frame = math.min(
+      frames.length - 1,
+      (frames.length * cursor.progress).floor(),
+    );
+    final value = frames[frame];
+    if (value != null) {
+      final point = Offset(x, center - value.clamp(-_limit, _limit) * unit);
+      canvas.drawCircle(point, 4.5, Paint()..color = Colors.white);
+      canvas.drawCircle(point, 3.4, marker);
+    }
   }
 
   @override
   bool shouldRepaint(_Plot oldDelegate) =>
-      current != oldDelegate.current || previous != oldDelegate.previous;
+      current != oldDelegate.current ||
+      previous != oldDelegate.previous ||
+      index != oldDelegate.index ||
+      take != oldDelegate.take;
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../core/audio/audio_recorder_service.dart';
 import '../core/audio/note_converter.dart';
+import '../core/instruments/instrument.dart';
 import '../core/audio/tone_audio_service.dart';
 
 /// Scope recorder requests, startup callbacks and reference tones to this page.
@@ -78,12 +79,20 @@ mixin AudioPage<T extends StatefulWidget> on State<T> {
     _tones?.stop();
   }
 
-  Future<void> preview(int midi, {double seconds = .85}) async {
+  Future<void> preview(
+    int midi, {
+    double seconds = .85,
+    Instrument instrument = Instrument.cello,
+  }) async {
     final request = ++_previewId;
     _muteUntil = DateTime.now().millisecondsSinceEpoch + 10000;
     if (listening) onPitch(null);
     try {
-      await tones.playMidiNote(midi, durationSeconds: seconds);
+      await tones.playMidiNote(
+        midi,
+        durationSeconds: seconds,
+        instrument: instrument,
+      );
       final message = tones.lastError;
       if (mounted && request == _previewId && message != null) {
         ScaffoldMessenger.of(

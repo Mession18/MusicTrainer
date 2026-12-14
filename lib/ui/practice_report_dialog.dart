@@ -240,7 +240,9 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
           children: [
             if (r.rhythmScore != null)
               Text(
-                '跟拍取 ${r.rhythmSamples} 个能分辨起音的音，统计起音没有明显偏晚、长音也未明显偏短的比例。起音晚至少 180 毫秒且达到音长的 22%，或长音发声不足 65%，每音最多扣一次。',
+                r.score.instrument.isKeyboard
+                    ? '在 ${r.rhythmSamples} 个能分辨落键的音里，统计起音没有明显偏晚的比例。晚至少 180 毫秒且达到音长的 22% 时计作偏晚。钢琴声会自然衰减，不按持续时间或音间停顿扣分。'
+                    : '跟拍取 ${r.rhythmSamples} 个能分辨起音的音，统计起音没有明显偏晚、长音也未明显偏短的比例。起音晚至少 180 毫秒且达到音长的 22%，或长音发声不足 65%，每音最多扣一次。',
               ),
             if (r.stabilityScore != null)
               Text(
@@ -248,10 +250,12 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
               ),
             if (r.gapCount != null)
               Text(
-                '在 ${r.gapSamples} 处相邻音之间，连续至少 200 毫秒未识别到音高记为一次间隙。休止和延音连接不计入。',
+                '在 ${r.gapSamples} 处相邻音之间，连续至少 200 毫秒未识别到音高记为一次间隙。休止、断奏和延音连接不计入。',
               ),
             const SizedBox(height: 6),
-            const Text('这些指标独立于音准率。只分析声音，无法判断运弓动作。弱音和设备延迟会影响估算。'),
+            Text(
+              '这些指标独立于音准率。只分析声音，无法判断${r.score.instrument.isKeyboard ? "指法" : "运弓动作"}。弱音和设备延迟会影响估算。',
+            ),
           ],
         ),
         if (r.gapDetail != null && r.focusText != r.gapDetail)
@@ -606,7 +610,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                             ),
                           if (!r.hasEvidence && !soundFeedback)
                             const Text(
-                              '本轮未评分，也没有写入档案。请检查麦克风权限，靠近设备拉一个长音，再试一次。',
+                              '本轮未评分，也没有写入档案。请检查麦克风权限，靠近设备奏一个长音，再试一次。',
                               style: TextStyle(height: 1.6),
                             )
                           else ...[

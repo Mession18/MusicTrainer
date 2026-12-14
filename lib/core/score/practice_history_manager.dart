@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../instruments/instrument.dart';
+import '../instruments/lessons.dart';
 import 'score_import.dart';
 import 'import_part.dart';
 import 'companion_scores.dart';
 import 'phrase_plan.dart';
 import 'repertoire_scores.dart';
+import 'triplet_editions.dart';
 import 'study_scores.dart';
 import 'sample_scores.dart';
 import 'score_model.dart';
@@ -142,11 +145,24 @@ class CelloBadge {
 class PracticeHistoryManager {
   static final PracticeHistoryManager _instance =
       PracticeHistoryManager._internal();
+  final Instrument instrument;
+  PracticeHistoryManager._internal() : instrument = Instrument.cello;
+  static final _other = <Instrument, PracticeHistoryManager>{};
+  static PracticeHistoryManager forInstrument(Instrument kind) =>
+      kind == Instrument.cello
+      ? _instance
+      : (_other[kind] ??= PracticeHistoryManager._scoped(kind));
+  PracticeHistoryManager._scoped(this.instrument);
+  late final lessons = studioLessons(instrument);
+  StudioLesson? lessonFor(String id) =>
+      lessons.where((l) => l.score.id == id).firstOrNull;
   factory PracticeHistoryManager() => _instance;
-  PracticeHistoryManager._internal();
 
   @visibleForTesting
-  PracticeHistoryManager.inDirectory(this._directory);
+  PracticeHistoryManager.inDirectory(
+    this._directory, {
+    this.instrument = Instrument.cello,
+  });
 
   Directory? _directory;
   Future<void>? _loading;
@@ -171,15 +187,25 @@ class PracticeHistoryManager {
 
   late final _builtIns = {
     for (final s in [
-      ...SampleScores.allCurriculumScores,
-      ...CompanionScores.all,
-      ...StudyScores.all,
-      ...RepertoireScores.all,
+      if (instrument != Instrument.cello)
+        ...lessons.map((l) => l.score)
+      else ...[
+        ...SampleScores.allCurriculumScores,
+        ...CompanionScores.all,
+        ...StudyScores.all,
+        ...RepertoireScores.all,
+      ],
     ])
       s.id: s,
   };
   Iterable<MusicalScore> get builtIns => _builtIns.values;
-  MusicalScore? findScore(String id) => _imports[id] ?? _builtIns[id];
+  late final _tripletEditions = {
+    for (final edition in TripletEdition.values)
+      if (_builtIns[edition.baseId] case final MusicalScore base)
+        edition.id: edition.build(base),
+  };
+  MusicalScore? findScore(String id) =>
+      _imports[id] ?? _builtIns[id] ?? _tripletEditions[id];
 
   // Associate each study with a local, content-addressed score. Several
   // studies may use the same drill, so their checklists are keyed separately.
@@ -282,7 +308,7 @@ class PracticeHistoryManager {
     }
     try {
       _directory ??= Directory(
-        '${(await getApplicationSupportDirectory()).path}/practice-v1',
+        '${(await getApplicationSupportDirectory()).path}/${instrument.profile}',
       );
       await _directory!.create(recursive: true);
       final studies = _file('studies.json');
@@ -339,7 +365,13 @@ class PracticeHistoryManager {
           final data =
               jsonDecode(await entry.readAsString()) as Map<String, dynamic>;
           final bytes = base64Decode(data['content'] as String);
-          final source = await ScoreImport.read(bytes, data['name'] as String);
+          final source = await ScoreImport.read(
+            bytes,
+            data['name'] as String,
+            instrument: instrument,
+            // Legacy bookmarks refer to the original written order.
+            expandRepeats: ScoreImport.expanded(data['part'] as String?),
+          );
           final selected = source.select(data['part'] as String?);
           final id = source.idFor(selected);
           if (entry.uri.pathSegments.last != '$id.score') {
@@ -360,6 +392,7 @@ class PracticeHistoryManager {
   MusicalScore _withId(MusicalScore s, String id) => MusicalScore(
     id: id,
     title: s.title,
+    instrument: instrument,
     composer: s.composer,
     keySignature: s.keySignature,
     tempoBpm: s.tempoBpm,
@@ -377,7 +410,7 @@ class PracticeHistoryManager {
     String name, {
     String? partKey,
   }) async {
-    final source = await ScoreImport.read(bytes, name);
+    final source = await ScoreImport.read(bytes, name, instrument: instrument);
     return addImport(source, source.select(partKey));
   }
 
@@ -386,6 +419,9 @@ class PracticeHistoryManager {
     ImportPart selected,
   ) async {
     await initialize();
+    if (selected.score?.instrument != instrument) {
+      throw const FormatException('所选乐谱与当前乐器不一致。');
+    }
     final id = source.idFor(selected);
     final existing = _imports[id];
     if (existing != null) return existing;

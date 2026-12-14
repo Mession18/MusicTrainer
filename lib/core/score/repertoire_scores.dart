@@ -125,7 +125,7 @@ abstract final class RepertoireScores {
       '两个掷弹兵 · 声乐开头简编',
       'A Minor',
       64,
-      '按稳定的步速数过休止。第 4 小节让升 G 先回到升 F，再听 E 落稳。原作三连音在这里改为均分节奏。',
+      '按稳定的步速数过休止。第 4 小节让升 G 先回到升 F，再听 E 落稳。本版把三连音简化为一长两短。',
       'E3 | A3 A3e B3e C4e C4s C4s B3e. B3s | A3 Rh C4 |'
           'B3 A3e A3e G#3 F#3e. F#3s | E3 E3 R E3 |'
           'A3. B3e C4e C4s C4s B3e B3s B3s | A3 Rh C4 | B3 A3e A3e G#3. F#3e | E3 E3 R',

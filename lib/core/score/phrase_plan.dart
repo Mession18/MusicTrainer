@@ -218,6 +218,41 @@ const _barBowings = <String, Map<int, Set<int>>>{
     3: {1, 4},
     5: {1, 2},
   },
+  'study_sonata_g': {
+    // The repeated motif changes from two long strokes to eight short ones.
+    5: {1, 2, 3, 4, 5, 6, 7, 8},
+    6: {1, 2, 3, 4, 5, 6, 7, 8},
+    7: {1, 2, 3, 4, 5, 6, 7, 8},
+  },
+  'cp_drive': {
+    // Both statements end with E–C on A and D in fourth position.
+    2: {1, 3, 5, 7},
+    5: {1, 3, 5, 7},
+  },
+  'cp_c_concerto': {
+    4: {1, 2, 3, 5}, // open G and D separately, long D up before the climb
+  },
+  'cp_c_cantabile': {
+    7: {1, 2}, // leave the octave frame between D and C
+  },
+  'study_finale': {
+    3: {1, 3, 5, 7}, // change between fourth and fifth on a new bow
+    5: {1, 3, 5, 6, 7, 8}, // separate low F from the returning D
+    6: {1, 3, 5, 7},
+    7: {1, 2, 3, 4}, // four even, separate eighths in first position
+  },
+  'cp_bb_concerto': {
+    6: {1, 2, 3, 5, 7, 8}, // separate C and E flat around the octave frame
+    7: {1, 3, 5, 6, 7, 8},
+  },
+  'study_adagio': {
+    7: {1, 2}, // return to D for the A flat–B flat slur
+  },
+  'cp_bb_rondo': {
+    // Shift from C to E flat on D, avoiding a leap up the A string.
+    2: {1, 2, 3},
+    10: {1, 2, 3},
+  },
 };
 
 // Each number is the last printed measure touched by the phrase. A weak
@@ -226,6 +261,10 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
   'rep_witch': (
     _Stroke.separate,
     [(4, '升 F 轻起，短休止也要数准'), (8, '听清低音 A 到高音 A 的八度')],
+  ),
+  'rep_witch_triplets': (
+    _Stroke.separate,
+    [(4, '轻起升 F，默数每个十六分休止'), (8, '第 7 小节两拍各奏三音，低音 A 和高音 A 对齐拍点')],
   ),
   'rep_bour': (
     _Stroke.pairs,
@@ -280,6 +319,10 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
   'rep_gren': (
     _Stroke.separate,
     [(5, '弱起 E 带到 A，休止时继续数拍'), (9, '同样的开头，拉出附点的长短')],
+  ),
+  'rep_gren_triplets': (
+    _Stroke.separate,
+    [(5, '第 2 小节三个 C 均分一拍，再接附点与短音'), (9, '第 6 小节三个 C、三个 B 各占一拍，两组短弓等长')],
   ),
   'rep_gav': (
     _Stroke.separate,
@@ -651,6 +694,98 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
       (4, '半把一指降 E 连三指 F，转到四指 G。空弦 A 和 D 各数三下'),
       (6, 'A 弦三把下弓连一、二、四指，上弓连二、一指，换弓回半把'),
       (8, 'D 弦二把连四、二、一指，空弦 D 起上弓，二指 G 拉满两大拍'),
+    ],
+  ),
+  'study_sonata_g': (
+    _Stroke.longPairs,
+    [
+      (2, '下弓连空弦 G 和三指 B，上弓到 D 弦，两拍一弓'),
+      (4, 'G 弦二把用一、四指连 B、D。下一小节 G 和空弦 D 各留两拍'),
+      (6, '把开头的四音缩到两拍。八次分弓，第三拍落在 B，下一小节落在 C'),
+      (8, '第七小节先在二把上行，转到 A 弦一把。末音回到 D 弦一把四指 G'),
+    ],
+  ),
+  'cp_drive': (
+    _Stroke.pairs,
+    [
+      (2, '第一小节一拍一弓，第二小节每拍分成两弓。最后连 A 弦 E、D 弦 C'),
+      (4, '都留在 D 弦拇指把位。拇、一、二、拇一弓，再连一、二、三、一'),
+      (6, '再从 B 起，四组短音仍是两音一弓。下一小节从高音 D 向下走'),
+      (8, '第二拍留在 D 弦二把，四、二、一、四指连 A、G、升 F、A'),
+    ],
+  ),
+  'cp_elegy': (
+    _Stroke.longPairs,
+    [
+      (2, '下弓 C 拉两拍，上弓连空弦 G、四指 C。降 E 数三格，D 数一格'),
+      (4, '半把一指降 A 连空弦 G，再连 F、G。空弦 C 唱三拍，休止一拍'),
+      (6, '高八度回应。第六小节三把二、一指连降 E、D，回半把连 C、降 B'),
+      (8, 'D 弦三把连二指降 A、一指 G。空弦 D 接三指 B，四指 C 拉四拍'),
+    ],
+  ),
+  'study_spark': (
+    _Stroke.separate,
+    [
+      (2, '一宽四短，逐音换向。第二小节三把四指降 B 跳到 A 弦三指 E 再回来'),
+      (4, '空弦 A 后移到四把，四、二、四指在两弦拉 C、F、C。长 G 留两拍'),
+      (6, 'A 弦三把一、四、三、一指拉 D、F、E、D，最后半拍回一把 C'),
+      (8, '用四指从 G 起。四个短弓上行 E、F、G、A，下弓回到空弦 D 三拍'),
+    ],
+  ),
+  'cp_c_concerto': (
+    _Stroke.pairs,
+    [
+      (2, '下弓连两根空弦 C、G，再连 C、E。第三拍 G 和第四拍高音 C 各一弓'),
+      (4, '上行和回程都是两音一弓。第四小节空弦 G、D 分弓，高音 D 上弓两拍'),
+      (6, '四把连 C、E，换到拇指把位，D 弦三指 G 连 A 弦二指 C 再回来'),
+      (8, '三把三、一指连 E、D，再回一把连 C、B。最后两个 C 相隔八度，各两拍'),
+    ],
+  ),
+  'cp_c_cantabile': (
+    _Stroke.longPairs,
+    [
+      (2, 'A 弦四把二、四指分弓。拇指 A 连 D 弦三指 G，第三拍二指 F'),
+      (4, 'D 弦拇指把位连一指 E、三指 G，换弓退到四把四指 C，再回一把'),
+      (6, '拇指 A 留两拍，一指降 B 一拍。换到 D 弦三指 G、二指 F 连弓'),
+      (8, 'D 弦拇指 D 单拉一拍，回一把连 C、G，二指 F 保持三拍'),
+    ],
+  ),
+  'study_finale': (
+    _Stroke.pairs,
+    [
+      (2, '每拍一弓。第一组依次拉 G、D、A、D 弦，第二小节从空弦 D 开始'),
+      (4, '每两音换弓。第二拍五把四指 G 连一指 B，再回四把连 E、B'),
+      (6, '五把先连 G、D，再连高音 G、D。低音 F 单独起弓，第六小节留在四把'),
+      (8, '四个八分音符都分弓，第四音回到 G，下弓用四指拉低音 C 两拍'),
+    ],
+  ),
+  'cp_bb_concerto': (
+    _Stroke.pairs,
+    [
+      (2, '每拍换弓，先跳降 B 的八度，再跳降 E 的八度。听两个高音落在第二拍'),
+      (4, '空弦 D 跳到高八度 D。下一小节三把四指降 B 拉两拍，回一把二指 F'),
+      (6, '三把四、一指连降 B、D。换到拇指把位，D 弦二指 F 连 A 弦一指降 B'),
+      (8, '先连三把 D、F，再连高音降 B、F。末尾高低两个降 B 各拉两拍'),
+    ],
+  ),
+  'study_adagio': (
+    _Stroke.longPairs,
+    [
+      (2, 'D 弦一指降 E 移到三把 G，换到 A 弦半把连一指降 B、三指 C'),
+      (4, '同在三把。A 弦二指降 E 拉两拍，D 弦四指降 B 接一指 G 三拍'),
+      (6, '二指降 A 后移到四把四指 C。三把连 F、降 E，第三拍一指 D'),
+      (8, '半把三指 C 后换弓，三把连降 A、降 B，回到开头的半把一指降 E'),
+    ],
+  ),
+  'cp_bb_rondo': (
+    _Stroke.pairs,
+    [
+      (2, '三把下弓连降 B、D，上弓连 F、D。第二小节最后两音在 D 弦拇指把位'),
+      (4, '上弓从 D 向下找降 B，下弓连 C、空弦 A。上弓落到降 B 后空一拍'),
+      (6, '插句从 D 弦 G、A 起步。A 弦半把一、三指连降 B、C，下一小节倒着走'),
+      (8, '三把一指跨弦连 G、D。换到拇指把位连升 F、D，再分弓拉 G、F'),
+      (10, '高音 F 上弓后直接回三把，和开头一样下弓连降 B、D，不添休止'),
+      (12, '第二个音改向上到 F，下一弓连 C、空弦 A，半把一指降 B 留两拍'),
     ],
   ),
 };

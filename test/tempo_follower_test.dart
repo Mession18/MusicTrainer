@@ -30,6 +30,27 @@ NoteInfo _pitch(int midi, {double confidence = 1}) =>
 
 void main() {
   final notes = List.generate(40, _note);
+  test(
+    'tracking status survives exact playing but expires after missed attacks',
+    () {
+      final f = TempoFollower(notes, 0, 39, 80);
+      for (final i in [0, 1, 2, 5, 6, 7]) {
+        for (int k = 0; k < 3; k++) {
+          f.observe(
+            pitch: _pitch(notes[i].midi),
+            index: i,
+            beat: i + .1,
+            elapsedMs: i * 750.0 + k * 23,
+            rate: 1,
+          );
+        }
+        expect(f.tracking(i), i == 2 || i == 7);
+        if (i == 2) expect(f.tracking(4), isFalse);
+      }
+      f.reset();
+      expect(f.tracking(7), isFalse);
+    },
+  );
   for (final speed in [.92, 1.08]) {
     test(
       'rendered cello through YIN tracks $speed x with a 44.1 kHz microphone clock',

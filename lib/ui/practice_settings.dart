@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import '../core/score/score_model.dart';
+import '../core/instruments/instrument.dart';
 import '../core/score/piano_arrangement.dart';
 import 'piano_controls.dart';
 import 'latency_screen.dart';
@@ -16,13 +17,13 @@ enum CelloTrackMode {
   const CelloTrackMode(this.label);
   bool get melody => this == full || this == melodyOnly;
   bool get metronome => this == full || this == metronomeOnly;
-  String output(bool piano) => !piano
+  String output(bool piano, [Instrument kind = Instrument.cello]) => !piano
       ? label
       : switch (this) {
           solo => '仅钢琴',
           metronomeOnly => '钢琴与节拍',
-          melodyOnly => '钢琴与大提琴',
-          full => '钢琴、大提琴与节拍',
+          melodyOnly => kind.isKeyboard ? '旋律与伴奏' : '钢琴与${kind.label}',
+          full => kind.isKeyboard ? '旋律、伴奏与节拍' : '钢琴、${kind.label}与节拍',
         };
 }
 
@@ -88,6 +89,8 @@ Future<PracticeOptions?> editPractice(
   final parts = PianoArrangement(score);
   Widget pianoSection(StateSetter update) => PianoControls(
     parts: parts,
+    currentMeasure: score.allNotes[index].measureNumber,
+    bpm: bpm,
     mix: piano,
     practice: withTracks,
     onChanged: (mix) => update(() => piano = mix),
@@ -142,7 +145,9 @@ Future<PracticeOptions?> editPractice(
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        expressive
+                        score.instrument != Instrument.cello
+                            ? '采用${score.instrument.voice}采样。${expressive ? "保留原谱力度变化。" : "以平稳力度示范。"}'
+                            : expressive
                             ? '采用大提琴实录单音，力度随乐句变化，部分长音带轻微揉弦。'
                             : '采用大提琴实录单音，不额外添加揉弦，方便听辨音准。',
                         style: const TextStyle(
@@ -215,7 +220,7 @@ Future<PracticeOptions?> editPractice(
                             DropdownMenuItem(
                               value: t,
                               child: Text(
-                                t.output(piano.enabled),
+                                t.output(piano.enabled, score.instrument),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -244,7 +249,7 @@ Future<PracticeOptions?> editPractice(
                               : (v) => update(() => adaptive = v),
                           subtitle: Text(
                             track.melody
-                                ? '先关闭大提琴伴音，避免把示范当成你的演奏。'
+                                ? '先关闭旋律伴音，避免把示范当成你的演奏。'
                                 : '连续换音后，伴奏和谱面随你调整，最多 ±15%。',
                           ),
                         ),
@@ -322,12 +327,13 @@ Future<PracticeOptions?> editPractice(
                         canRecord ? '每轮有效练习单独存档。暂停后可查看当前轮报告。' : '从 A 到 B 重复播放。',
                       ),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: hand,
-                      onChanged: (v) => update(() => hand = v),
-                      title: const Text('指板手型参考'),
-                    ),
+                    if (score.instrument == Instrument.cello)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: hand,
+                        onChanged: (v) => update(() => hand = v),
+                        title: const Text('指板手型参考'),
+                      ),
                     if (canRecord) ...[
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,

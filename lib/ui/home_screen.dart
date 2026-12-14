@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import '../core/audio/tone_audio_service.dart';
+import '../core/instruments/instrument.dart';
+import '../core/instruments/learning_direction.dart';
+import '../theory/theory_screen.dart';
+import 'studio_screen.dart';
 import '../core/score/daily_plan_store.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_history_manager.dart';
@@ -29,6 +34,74 @@ class _HomeScreenState extends State<HomeScreen> {
   final _daily = DailyPlanStore(PracticeHistoryManager());
   late final AppLifecycleListener _lifecycle;
   int index = 0;
+  bool switching = false;
+
+  Future<void> _switch() async {
+    if (switching) return;
+    switching = true;
+    try {
+      final chosen = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const ListTile(
+                  title: Text(
+                    '选择学习方向',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text('每个方向单独保存进度和练习记录。'),
+                ),
+                for (final kind in <Instrument?>[...Instrument.values, null])
+                  ListTile(
+                    leading: Icon(switch (kind) {
+                      null => Icons.school_outlined,
+                      Instrument.piano => Icons.piano_outlined,
+                      _ => Icons.music_note_outlined,
+                    }),
+                    title: Text(kind?.label ?? '乐理'),
+                    subtitle: Text(switch (kind) {
+                      null => '识谱、节奏、音程与和声',
+                      Instrument.cello => '24 课与十册伴学',
+                      Instrument.piano => '键盘定位与左右手分练',
+                      _ => '${kind.clefLabel} · 空弦到短曲',
+                    }),
+                    selected: LearningDirection.current.value == kind,
+                    trailing: LearningDirection.current.value == kind
+                        ? const Icon(Icons.check_circle)
+                        : null,
+                    onTap: () => Navigator.pop(context, kind?.name ?? 'theory'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!mounted ||
+          chosen == null ||
+          chosen == (LearningDirection.current.value?.name ?? 'theory')) {
+        return;
+      }
+      final kind = chosen == 'theory' ? null : Instrument.values.byName(chosen);
+      await ToneAudioService().stop();
+      if (!mounted) return;
+      index = 0;
+      final ok = await LearningDirection.select(kind);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('本次切换已生效，暂时无法保存学习方向。')));
+      }
+    } finally {
+      switching = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -44,13 +117,26 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ValueListenableBuilder<Instrument?>(
+    valueListenable: LearningDirection.current,
+    builder: (context, kind, _) => switch (kind) {
+      null => TheoryScreen(onSwitch: _switch),
+      Instrument.cello => _cello(),
+      _ => StudioScreen(key: ValueKey(kind), kind: kind, onSwitch: _switch),
+    },
+  );
+
+  Widget _cello() => Scaffold(
     body: switch (index) {
       1 => const CurriculumScreen(),
       2 => const _Tools(),
       3 => const ScoreLibraryView(),
       4 => const PracticeHistoryScreen(),
-      _ => _Today(daily: _daily, onTab: (i) => setState(() => index = i)),
+      _ => _Today(
+        daily: _daily,
+        onSwitch: _switch,
+        onTab: (i) => setState(() => index = i),
+      ),
     },
     bottomNavigationBar: NavigationBar(
       selectedIndex: index,
@@ -88,13 +174,39 @@ String _bars(MusicalScore score, int start, int end) {
 class _Today extends StatelessWidget {
   final DailyPlanStore daily;
   final ValueChanged<int> onTab;
-  const _Today({required this.daily, required this.onTab});
+  final VoidCallback onSwitch;
+  const _Today({
+    required this.daily,
+    required this.onTab,
+    required this.onSwitch,
+  });
   @override
   Widget build(BuildContext context) {
     final history = daily.history;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('今日练琴'),
+        titleSpacing: 8,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('switch-direction'),
+                onPressed: onSwitch,
+                icon: const Text(
+                  '大提琴',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                ),
+                label: const Icon(Icons.expand_more),
+              ),
+              const Text(
+                '今日练琴',
+                style: TextStyle(fontSize: 15, color: Color(0xff58746c)),
+              ),
+            ],
+          ),
+        ),
         actions: [
           TextButton.icon(
             onPressed: () => _open(context, const CelloTunerView()),

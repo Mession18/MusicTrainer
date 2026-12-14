@@ -74,9 +74,10 @@ class NoteIssue {
             ? null
             : n.timing;
         final late = timing?.late ?? false;
-        final short = timing?.short ?? false;
+        final keyboard = score.instrument.isKeyboard;
+        final short = !keyboard && (timing?.short ?? false);
         final gap = feedback.gapBefore[index];
-        final stability = guided ? null : n.soundWindow?.stability;
+        final stability = guided || keyboard ? null : n.soundWindow?.stability;
         final wavering =
             stability != null && stability < _SoundFeedback.stabilityThreshold;
         if (cents == null && !late && !short && gap == null && !wavering) {
@@ -103,7 +104,9 @@ class NoteIssue {
         var checkTuning = false;
         if (pitch != null && (cents!.abs() >= 15 || !(late || short))) {
           primary = pitch;
-          if (n.recommendedFingering == null || cents.abs() > 65) {
+          if (keyboard) {
+            tip = '先试听 ${n.displayName}，核对黑白键和八度，再单独弹一次。';
+          } else if (n.recommendedFingering == null || cents.abs() > 65) {
             tip = '先听参考音，核对用弦和音名，再单独拉准这个音。';
           } else if (n.recommendedFingering!.finger == CelloFinger.open) {
             checkTuning = true;
@@ -117,7 +120,9 @@ class NoteIssue {
               (n.startBeat - bar.startBeat + bar.pickupOffset) / bar.beatStep -
               (beat - 1);
           tip = offset.abs() < .001
-              ? '先数两遍节拍，提前准备好弓，在第 $beat 拍起音。'
+              ? (keyboard
+                    ? '先数到第 $beat 拍再落键，手指提前停在目标键上方。'
+                    : '先数两遍节拍，提前准备好弓，在第 $beat 拍起音。')
               : '先拍出第 $beat 拍里的细分节奏，再按谱面位置起音。';
         } else if (short) {
           primary = '长音偏短';

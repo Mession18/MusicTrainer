@@ -9,30 +9,31 @@ import 'note_converter.dart';
 class CelloBank {
   static const asset = 'assets/audio/cello.bank';
   static const _rate = 22050;
-  static const _count = 68;
+  final int _first;
   final List<_Take> _takes;
-  CelloBank._(this._takes);
+  CelloBank._(this._takes, this._first);
 
-  factory CelloBank.decode(Uint8List bytes) {
+  factory CelloBank.decode(Uint8List bytes, {int first = 36, int last = 84}) {
+    final count = ((last - first) ~/ 3 + 1) * 4;
     final data = ByteData.sublistView(bytes);
     const le = Endian.little;
     const invalid = FormatException('大提琴音源格式错误或文件不完整');
     if (bytes.length < 8 ||
         data.getUint32(0) != 0x4b424331 ||
         data.getUint16(4, le) != _rate ||
-        data.getUint16(6, le) != _count) {
+        data.getUint16(6, le) != count) {
       throw invalid;
     }
     var offset = 8;
     final takes = <_Take>[];
-    for (int i = 0; i < _count; i++) {
+    for (int i = 0; i < count; i++) {
       if (offset + 12 > data.lengthInBytes) throw invalid;
       final key = data.getUint8(offset);
       final slot = data.getUint8(offset + 1);
       final loop = data.getUint32(offset + 4, le);
       final size = data.getUint32(offset + 8, le);
       offset += 12;
-      if (key != 36 + (i ~/ 4) * 3 ||
+      if (key != first + (i ~/ 4) * 3 ||
           slot != i % 4 ||
           size < 256 ||
           offset + 2 * size > bytes.length ||
@@ -49,7 +50,7 @@ class CelloBank {
       offset += size * 2;
     }
     if (offset != bytes.length) throw invalid;
-    return CelloBank._(takes);
+    return CelloBank._(takes, first);
   }
 
   CelloVoice stroke({
@@ -71,7 +72,7 @@ class CelloBank {
       throw ArgumentError('音高、采样率和时长必须为正数');
     }
     final midi = 69 + 12 * math.log(frequency / 440) / math.ln2;
-    final root = ((midi - 36) / 3).round().clamp(0, 16);
+    final root = ((midi - _first) / 3).round().clamp(0, _takes.length ~/ 4 - 1);
     final slot = root * 4 + (variant & 1);
     final take = _takes[slot + (short && frames / rate < .36 ? 2 : 0)];
     return CelloVoice._(

@@ -6,6 +6,7 @@ import 'package:cello_practice/core/score/practice_diagnostic_engine.dart';
 import 'package:cello_practice/core/score/score_model.dart';
 import 'package:cello_practice/ui/measure_review_screen.dart';
 import 'package:cello_practice/ui/practice_report_dialog.dart';
+import 'package:cello_practice/ui/sheet_music_painter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -141,6 +142,163 @@ class _MemoryTake extends PracticeTake {
 }
 
 void main() {
+  testWidgets(
+    'whole take follows actual visits across bars and tapping the score isolates one note',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final score = _score(3);
+      final take = _MemoryTake()
+        ..add(Uint8List(8820), noteIndex: 0)
+        ..add(Uint8List(17640), noteIndex: 1)
+        ..add(Uint8List(8820), noteIndex: 2)
+        ..interrupt()
+        ..add(Uint8List(17640), noteIndex: 1)
+        ..add(Uint8List(8820), noteIndex: 2);
+      final trace = PitchTraceBuilder();
+      for (int i = 0; i < 3; i++) {
+        _play(score.allNotes[i]);
+        for (int j = 0; j < 60; j++) {
+          trace.add(
+            i,
+            j < 20
+                ? -12.0
+                : j >= 40
+                ? 12.0
+                : 0.0,
+          );
+        }
+      }
+      final report = PracticeDiagnosticEngine.analyze(
+        score,
+        inTuneCount: 0,
+        sharpCount: 0,
+        flatCount: 0,
+        missedCount: 0,
+        trace: trace.snapshot(),
+      );
+      await _open(tester, report, take: take);
+      await _press(tester, find.byTooltip('回听整轮录音'));
+      final staff = find.byKey(const ValueKey('review-sheet'));
+      SheetMusicWidget sheet() => tester.widget<SheetMusicWidget>(staff);
+      Future<void> move(int ms) async {
+        take.position.value = (clip: null, elapsed: Duration(milliseconds: ms));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      double? marker(int index) {
+        final plot = tester.widget<CustomPaint>(
+          find.descendant(
+            of: find.byKey(ValueKey('trace-note-$index')),
+            matching: find.byKey(const ValueKey('trace-plot')),
+          ),
+        );
+        final canvas = TestRecordingCanvas();
+        plot.painter!.paint(canvas, const Size(106, 106));
+        for (final call in canvas.invocations) {
+          final args = call.invocation.positionalArguments;
+          if (call.invocation.memberName == #drawLine &&
+              ((args.last as Paint).strokeWidth - 1.8).abs() < .01) {
+            return (args.first as Offset).dx;
+          }
+        }
+        return null;
+      }
+
+      expect(sheet().activeNoteIndex, 0);
+      expect(marker(0), closeTo(58, .02));
+      expect(find.textContaining('音尾比音头高 24 音分'), findsOneWidget);
+      await move(150);
+      expect(sheet().activeNoteIndex, 1);
+      expect(find.textContaining('未同步音准轨迹'), findsOneWidget);
+      expect(marker(1), isNull);
+      await move(350);
+      expect(sheet().rangeStart, 2);
+      expect(sheet().activeNoteIndex, 2);
+      expect(marker(2), isNull);
+      await move(450);
+      expect(sheet().rangeStart, 0);
+      expect(sheet().activeNoteIndex, 1);
+      expect(marker(1), closeTo(28, .01));
+      await move(550);
+      expect(marker(1), closeTo(78, .01));
+      await move(650);
+      expect(sheet().rangeStart, 2);
+      expect(marker(2), closeTo(53, .01));
+
+      await _press(tester, _bar(1));
+      expect(take.position.value, isNull);
+      await tester.ensureVisible(staff);
+      await tester.pumpAndSettle();
+      await tester.tapAt(
+        tester.getTopLeft(staff) +
+            const Offset(
+              ScoreCanvasPainter.firstX + ScoreCanvasPainter.noteSpacing,
+              60,
+            ),
+      );
+      await tester.pumpAndSettle();
+      expect(take.requests.last, take.clip(1, 1));
+      expect(take.requests.last!.from, 35280);
+      expect(sheet().activeNoteIndex, 1);
+      expect(marker(1), closeTo(30.5, .01));
+      take.stop();
+      await tester.pumpAndSettle();
+      expect(marker(1), isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'an unfinished attempt can keep its trace without becoming a baseline',
+    (tester) async {
+      final score = _score(1);
+      PracticeDiagnosticReport analyze(
+        double cents, {
+        PracticeDiagnosticReport? previous,
+      }) {
+        score.resetAllEvaluations();
+        final trace = PitchTraceBuilder();
+        for (int i = 0; i < 2; i++) {
+          _play(
+            score.allNotes[i],
+            cents: cents,
+            complete: previous != null || i == 1,
+          );
+          for (int j = 0; j < 86; j++) {
+            trace.add(i, cents);
+          }
+        }
+        return PracticeDiagnosticEngine.analyze(
+          score,
+          inTuneCount: 0,
+          sharpCount: 0,
+          flatCount: 0,
+          missedCount: 0,
+          trace: trace.snapshot(),
+          previous: previous,
+        );
+      }
+
+      final report = analyze(-3, previous: analyze(22));
+      score.resetAllEvaluations();
+      expect(report.previousTrace![0], hasLength(86));
+      expect(report.previousTrace!.profile(0), isNull);
+      expect(report.previousTrace!.profile(1)!.centerCents, 22);
+      await _open(tester, report);
+      expect(find.text('中段偏差 -3 音分'), findsOneWidget);
+      expect(find.textContaining('中段比上轮'), findsNothing);
+      await _press(tester, find.byKey(const ValueKey('trace-note-1')));
+      expect(find.text('中段比上轮更接近目标音 19 音分'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'selected bar controls use the current clip, stop on navigation and respect missing audio',
     (tester) async {

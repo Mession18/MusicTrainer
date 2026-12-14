@@ -6,23 +6,38 @@ import 'import_part.dart';
 import 'piano_part.dart';
 import 'score_model.dart';
 
+part 'xml_expression.dart';
 part 'xml_piano.dart';
+part 'xml_repeats.dart';
 part 'xml_tempo.dart';
+part 'xml_tempo_lines.dart';
 part 'xml_triplets.dart';
 
 /// Practice and assessment currently operate on one melodic line.
 class MuseScoreParser {
-  static const _single = '检测到多个声部或和弦。请在制谱软件中只导出大提琴的单声部旋律再导入。';
+  static const _single = '检测到多个声部或和弦。请在制谱软件中只导出所练的单声部旋律再导入。';
   static const _badFile = '无法读取此乐谱，请检查文件并重新导出 MusicXML 或 MuseScore 分谱。';
   static const _maxXmlBytes = 12 * 1024 * 1024;
+  static const repeatSuffix = '-repeat-v1';
 
   static Future<MusicalScore?> parseFromBytes(
     Uint8List bytes,
     String fileName, {
+    int minMidi = 36,
+    int maxMidi = 84,
+    ScoreClef defaultClef = ScoreClef.bass,
+    bool expandRepeats = true,
     void Function(String)? onError,
   }) async {
     try {
-      final parts = parseParts(bytes, fileName);
+      final parts = parseParts(
+        bytes,
+        fileName,
+        minMidi: minMidi,
+        maxMidi: maxMidi,
+        defaultClef: defaultClef,
+        expandRepeats: expandRepeats,
+      );
       if (parts.length != 1) throw const FormatException(_single);
       if (parts.single.score == null) {
         throw FormatException(parts.single.error!);
@@ -34,7 +49,15 @@ class MuseScoreParser {
     }
   }
 
-  static List<ImportPart> parseParts(Uint8List bytes, String fileName) {
+  static List<ImportPart> parseParts(
+    Uint8List bytes,
+    String fileName, {
+    int minMidi = 36,
+    int maxMidi = 84,
+    ScoreClef defaultClef = ScoreClef.bass,
+    bool expandRepeats = true,
+  }) {
+    final range = ScoreRange(minMidi, maxMidi, defaultClef);
     try {
       final name = fileName.toLowerCase();
       if (name.endsWith('.mscz') ||
@@ -129,6 +152,7 @@ class MuseScoreParser {
       }
       final metadata = _metadata(score, fileName);
       final conductor = _XmlTempo.read(staves.first, native);
+      final repeats = expandRepeats ? _RepeatPlan.read(staves, native) : null;
       final options = <ImportPart>[];
       final keyboards = _XmlPianos([
         for (final (index, staff) in staves.indexed)
@@ -141,10 +165,11 @@ class MuseScoreParser {
             '分谱 ${i + 1}${name == null || name.isEmpty ? "" : " · $name"}';
         try {
           final warnings = <String>[];
-          final parsed = _parse(
+          final written = _parse(
             root,
             fileName,
             native,
+            range: range,
             metadata: metadata,
             conductor: conductor,
             notices: warnings,
@@ -153,9 +178,11 @@ class MuseScoreParser {
             multiple: staves.length > 1,
             accompaniment: (grid) => keyboards.forMelody(i, grid, warnings),
           );
+          final parsed = repeats?.project(written, warnings) ?? written;
+          final key = staves.length == 1 ? '' : 'staff-$i';
           options.add(
             ImportPart(
-              staves.length == 1 ? '' : 'staff-$i',
+              identical(parsed, written) ? key : '$key$repeatSuffix',
               label,
               parsed,
               notice: warnings.isEmpty ? null : warnings.join('\n'),
@@ -167,7 +194,7 @@ class MuseScoreParser {
             ImportPart.unsupported(
               label,
               piano && e.message == _single
-                  ? '这行钢琴含多个声部或和弦，不能选作单声部旋律。请选择大提琴分谱，预览时可查看伴奏是否可用。'
+                  ? '这行钢琴含多个声部或和弦，不能选作单声部旋律。请选择单旋律分谱，预览时可查看伴奏是否可用。'
                   : e.message,
             ),
           );
@@ -184,18 +211,29 @@ class MuseScoreParser {
   static MusicalScore? parseMusicXmlString(
     String xmlString,
     String titleFallback, {
+    int minMidi = 36,
+    int maxMidi = 84,
+    ScoreClef defaultClef = ScoreClef.bass,
+    bool expandRepeats = true,
     void Function(String)? onError,
   }) {
     try {
+      final range = ScoreRange(minMidi, maxMidi, defaultClef);
       final root = XmlDocument.parse(xmlString).rootElement;
-      return switch (root.name.local) {
-        'score-partwise' => _parse(root, titleFallback, false),
-        'museScore' || 'Score' => _parse(root, titleFallback, true),
+      final written = switch (root.name.local) {
+        'score-partwise' => _parse(root, titleFallback, false, range: range),
+        'museScore' ||
+        'Score' => _parse(root, titleFallback, true, range: range),
         'score-timewise' => throw const FormatException(
           '请导出按分谱排列的 MusicXML（score-partwise）。',
         ),
         _ => throw const FormatException(_badFile),
       };
+      if (!expandRepeats) return written;
+      final native = root.name.local != 'score-partwise';
+      final score = root.getElement('Score') ?? root;
+      final part = score.getElement(native ? 'Staff' : 'part') ?? score;
+      return _RepeatPlan.read([part], native).project(written, []);
     } on FormatException catch (e) {
       onError?.call(e.message);
     } catch (_) {
@@ -237,6 +275,7 @@ class MuseScoreParser {
     XmlElement root,
     String fallback,
     bool native, {
+    required ScoreRange range,
     (String, String?)? metadata,
     _XmlTempo? conductor,
     List<String>? notices,
@@ -257,6 +296,14 @@ class MuseScoreParser {
     if (part == null) throw const FormatException(_badFile);
     final bars = part.findElements(native ? 'Measure' : 'measure').toList();
     if (bars.isEmpty) throw const FormatException('没有找到可练习的小节。');
+    // An annotation on another voice isn't a second melody.
+    final melodyVoices = native
+        ? const <String>{}
+        : part
+              .findAllElements('note')
+              .map((note) => _text(note, 'voice'))
+              .nonNulls
+              .toSet();
     if ([
           'backup',
           'forward',
@@ -267,15 +314,9 @@ class MuseScoreParser {
             .any(
               (v) =>
                   v.getElement('location') != null &&
-                  (!native || !_XmlTempo.onlyTempoOffsets(v)),
+                  (!native || !_XmlTempo.onlyMarkOffsets(v)),
             ) ||
-        part
-                .findAllElements('voice')
-                .where((v) => !native)
-                .map((v) => v.innerText.trim())
-                .toSet()
-                .length >
-            1) {
+        melodyVoices.length > 1) {
       throw const FormatException(_single);
     }
     if ([
@@ -287,9 +328,21 @@ class MuseScoreParser {
 
     final (title, composer) = metadata ?? _metadata(score, fallback);
     final measures = <ScoreMeasure>[];
+    final staff = native
+        ? null
+        : part
+              .findAllElements('note')
+              .map((n) => _text(n, 'staff') ?? '1')
+              .toSet()
+              .singleOrNull;
+    final expression = _XmlExpression(
+      native,
+      melodyVoices.firstOrNull ?? '1',
+      staff,
+    );
     int numerator = 4, denominator = 4, divisions = 1, id = 0;
     double beat = 0;
-    ScoreClef clef = ScoreClef.bass;
+    ScoreClef clef = range.defaultClef;
     String? key;
     ScoreNote? previous;
     bool startsTie = false;
@@ -344,9 +397,11 @@ class MuseScoreParser {
         clef = switch (sign) {
           'F' => ScoreClef.bass,
           'G' => ScoreClef.treble,
+          'C3' => ScoreClef.alto,
+          'C' when field('line') == '3' => ScoreClef.alto,
           'C4' => ScoreClef.tenor,
           'C' when field('line') == '4' => ScoreClef.tenor,
-          _ => throw FormatException('第 $number 小节的谱号暂不支持，请改用低音、次中音或高音谱号。'),
+          _ => throw FormatException('第 $number 小节的谱号暂不支持，请改用低音、中音、次中音或高音谱号。'),
         };
       }
 
@@ -357,10 +412,18 @@ class MuseScoreParser {
       // because of a stale optional len attribute.
       final length = native ? _barLength(bar, expected) ?? expected : expected;
       final start = beat;
+      double offset = 0;
       for (final n in seq.childElements) {
         final tag = n.name.local;
         if (native && triplets.marker(n)) continue;
-        if (native ? tag != 'Chord' && tag != 'Rest' : tag != 'note') continue;
+        if (native ? tag != 'Chord' && tag != 'Rest' : tag != 'note') {
+          if (native && tag == 'location') {
+            offset += _fraction(_text(n, 'fractions') ?? '') ?? 0;
+          } else {
+            expression.direction(n, beat + offset, divisions);
+          }
+          continue;
+        }
         final rest = native ? tag == 'Rest' : n.getElement('rest') != null;
         final double d;
         final int? tripletIndex;
@@ -461,8 +524,10 @@ class MuseScoreParser {
                     ? "b"
                     : ""}';
           }
-          if (midi < 36 || midi > 84) {
-            throw FormatException('第 $number 小节的音高超出当前跟练范围 C2–C6，请核对分谱。');
+          if (midi < range.minMidi || midi > range.maxMidi) {
+            throw FormatException(
+              '第 $number 小节的音高超出当前跟练范围 ${range.label}，请核对分谱。',
+            );
           }
         }
         final spanners = n
@@ -505,11 +570,12 @@ class MuseScoreParser {
             clef: clef,
           ),
         );
+        expression.note(n, notes.last);
         previous = notes.last;
         beat += d;
         if (id > 16000) throw const FormatException('乐谱过长，请按乐章拆分导入。');
       }
-      triplets.finish();
+      triplets.finish(notes);
       if (notes.isEmpty || beat - start > expected + 1e-6) {
         throw FormatException('第 $number 小节为空或时值超过拍号，请核对分谱。');
       }
@@ -524,6 +590,7 @@ class MuseScoreParser {
         ),
       );
     }
+    expression.apply(measures, notices);
     final own =
         conductor != null && (parts.isEmpty || identical(part, parts.first))
         ? conductor

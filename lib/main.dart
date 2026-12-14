@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'core/audio/latency_calibration.dart';
+import 'core/instruments/learning_direction.dart';
 import 'core/score/practice_history_manager.dart';
 import 'ui/home_screen.dart';
 import 'core/score/practice_bookmark.dart';
@@ -10,6 +11,7 @@ Future<void> main() async {
     PracticeHistoryManager().initialize(),
     PracticeBookmark.initialize(),
     LatencySettings.instance.initialize(),
+    LearningDirection.restore(),
   ]);
   runApp(const CelloPracticeApp());
 }
@@ -35,7 +37,7 @@ class CelloPracticeApp extends StatelessWidget {
       surfaceContainerLow: Colors.white,
     );
     return MaterialApp(
-      title: '大提琴练琴房',
+      title: 'MusicTrainer 练琴房',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

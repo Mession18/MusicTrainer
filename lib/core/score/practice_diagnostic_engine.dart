@@ -213,11 +213,11 @@ class _SoundFeedback {
       ? null
       : (stabilityTotal / stabilitySamples).round();
 
-  void add(List<ScoreNote> notes, int start, int i) {
+  void add(List<ScoreNote> notes, int start, int i, bool keyboard) {
     final note = notes[i];
     final sound = note.soundWindow;
     if (!note.isEvaluated || note.isRest || sound == null) return;
-    if (sound.stability case final value?) {
+    if (sound.stability case final value? when !keyboard) {
       stabilitySamples++;
       stabilityTotal += value;
       if (value < _lowest) {
@@ -233,8 +233,11 @@ class _SoundFeedback {
       final left = prev.soundWindow;
       if (prev.isEvaluated && left != null && left.segment == sound.segment) {
         final gap = left.trailingMs + sound.leadingMs;
-        gapSamples++;
-        if (gap >= 200) {
+        // Count only unintended interruptions. Keep the repeated-pitch
+        // attack guard below even when the previous note was detached.
+        final connected = !keyboard && !prev.expression.staccato;
+        if (connected) gapSamples++;
+        if (connected && gap >= 200) {
           gapBefore[i] = gap;
           if (gap > longestMs) {
             longestMs = gap;
@@ -249,7 +252,7 @@ class _SoundFeedback {
       }
     }
     rhythmSamples++;
-    if (!timing.late && !timing.short) onTime++;
+    if (!timing.late && (keyboard || !timing.short)) onTime++;
   }
 }
 
@@ -451,7 +454,9 @@ class PracticeDiagnosticEngine {
 
     for (var i = start; i <= end; i++) {
       final note = notes[i];
-      if (!waitForPitch) feedback.add(notes, start, i);
+      if (!waitForPitch) {
+        feedback.add(notes, start, i, score.instrument.isKeyboard);
+      }
       final status = note.isRest ? null : note.evaluationStatus;
       final timing = waitForPitch || note.tiedFromPrevious || status == null
           ? null
@@ -460,7 +465,7 @@ class PracticeDiagnosticEngine {
         status: status,
         timed: timing != null,
         late: timing?.late ?? false,
-        short: timing?.short ?? false,
+        short: !score.instrument.isKeyboard && (timing?.short ?? false),
       );
       results.add(result);
       if (note.isRest) continue;
@@ -670,7 +675,18 @@ class PracticeDiagnosticEngine {
       waitForPitch: waitForPitch,
       adaptive: adaptive,
       previousPass: before,
-      trace: waitForPitch ? const PitchTrace.empty() : trace,
+      trace: waitForPitch
+          ? const PitchTrace.empty()
+          : trace.withCompleteNotes((i) {
+              if (i < start ||
+                  i > end ||
+                  !notes[i].isEvaluated ||
+                  notes[i].expression.staccato) {
+                return false;
+              }
+              final result = results[i - start];
+              return result.timed && !result.late && !result.short;
+            }),
       previousTrace: before == null || waitForPitch ? null : previous?.trace,
       results: List.unmodifiable(results),
       noteIssues: waitForPitch ? const [] : issues,
@@ -714,7 +730,11 @@ class PracticeDiagnosticEngine {
       suggestedEndIndex: b,
       focusText: focusText,
       focusTip: focusTip,
-      transition: waitForPitch || focus == null || clearErrors.isEmpty
+      transition:
+          score.instrument.isKeyboard ||
+              waitForPitch ||
+              focus == null ||
+              clearErrors.isEmpty
           ? null
           : _transition(score, focus, start, end),
       checkTuning: checkTuning,

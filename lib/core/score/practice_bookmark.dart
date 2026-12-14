@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import '../instruments/instrument.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -42,25 +43,39 @@ class PracticeBookmark {
     'loop': loop,
     'step': waitForPitch,
   };
-  static final current = ValueNotifier<PracticeBookmark?>(null);
-  static File? _file;
+  static final _positions = <Instrument, ValueNotifier<PracticeBookmark?>>{};
+  static ValueNotifier<PracticeBookmark?> get current =>
+      forInstrument(Instrument.cello);
+  static ValueNotifier<PracticeBookmark?> forInstrument(Instrument kind) =>
+      _positions[kind] ??= ValueNotifier<PracticeBookmark?>(null);
+  static final _files = <Instrument, File>{};
   static Future<void> _writes = Future.value();
 
-  static Future<void> initialize() async {
+  static Future<void> get pendingWrites => _writes;
+  static Future<void> initialize({
+    Instrument instrument = Instrument.cello,
+    Directory? directory,
+  }) async {
     try {
-      final dir = await getApplicationSupportDirectory();
-      final file = _file = File('${dir.path}/practice-bookmark.json');
+      final dir = directory ?? await getApplicationSupportDirectory();
+      final suffix = instrument == Instrument.cello
+          ? ''
+          : '-${instrument.name}';
+      final file = _files[instrument] = File(
+        '${dir.path}/practice-bookmark$suffix.json',
+      );
+      forInstrument(instrument).value = null;
       if (!await file.exists()) return;
       final data = jsonDecode(await file.readAsString()) as Map;
-      current.value = PracticeBookmark.fromJson(data);
+      forInstrument(instrument).value = PracticeBookmark.fromJson(data);
     } catch (e) {
       debugPrint('Cannot restore practice bookmark: $e');
     }
   }
 
-  void save() {
-    current.value = this;
-    final file = _file;
+  void save({Instrument instrument = Instrument.cello}) {
+    forInstrument(instrument).value = this;
+    final file = _files[instrument];
     if (file == null) return;
     _writes = _writes
         .then((_) async {

@@ -1,15 +1,35 @@
 import '../audio/note_converter.dart';
 import '../cello/cello_constants.dart';
 import '../cello/fingerboard_mapper.dart';
+import '../instruments/instrument.dart';
+import 'note_expression.dart';
 import 'piano_part.dart';
 import 'tempo_map.dart';
 
+export 'note_expression.dart';
 export 'tempo_map.dart';
 
 enum ScoreClef {
   bass, // F clef (standard cello)
   tenor, // C clef (higher positions)
   treble, // G clef (high thumb position)
+  alto, // C clef (middle C on the third line)
+}
+
+/// Instrument limits for the selected melody, not the accompaniment.
+class ScoreRange {
+  final int minMidi, maxMidi;
+  final ScoreClef defaultClef;
+
+  ScoreRange(this.minMidi, this.maxMidi, this.defaultClef) {
+    if (minMidi < 0 || maxMidi > 127 || minMidi > maxMidi) {
+      throw const FormatException('练习音域设置无效。');
+    }
+  }
+
+  String _name(int midi) =>
+      '${NoteConverter.noteNames[midi % 12]}${midi ~/ 12 - 1}';
+  String get label => '${_name(minMidi)}–${_name(maxMidi)}';
 }
 
 /// Represents an individual note or rest in a score.
@@ -25,11 +45,13 @@ class ScoreNote {
 
   /// Continues the preceding note at the same pitch, without a new attack.
   final bool tiedFromPrevious;
+  final NoteExpression expression;
 
-  /// Zero-based position within an equal-valued group, including rests.
+  /// Zero-based position within the bracket, including rests. The number
+  /// of printed notes may differ from the numerator in mixed-value groups.
   /// Retain the original triplet constructor for MIDI and existing callers.
   final int? tupletIndex;
-  final int tupletSize, tupletNormal;
+  final int tupletSize, tupletNormal, tupletCount;
   int? get tripletIndex => tupletSize == 3 ? tupletIndex : null;
   double get writtenBeats => tupletIndex == null
       ? durationBeats
@@ -72,14 +94,18 @@ class ScoreNote {
     required this.measureNumber,
     this.isRest = false,
     this.tiedFromPrevious = false,
+    this.expression = const NoteExpression(),
+    bool celloFingering = true,
     int? tripletIndex,
     int? tupletIndex,
     this.tupletSize = 3,
     this.tupletNormal = 2,
+    int? tupletCount,
     this.clef = ScoreClef.bass,
     String? accidental,
     CelloFingering? fingering,
   }) : tupletIndex = tupletIndex ?? tripletIndex,
+       tupletCount = tupletCount ?? tupletSize,
        accidental =
            accidental ??
            (noteName.endsWith('#')
@@ -87,9 +113,39 @@ class ScoreNote {
                : noteName.endsWith('b')
                ? 'b'
                : null),
-       recommendedFingering =
-           fingering ??
-           (isRest ? null : FingerboardMapper.getRecommendedFingering(midi));
+       recommendedFingering = isRest || !celloFingering
+           ? null
+           : fingering ?? FingerboardMapper.getRecommendedFingering(midi);
+
+  /// Retain the original notation, but never copy a live evaluation.
+  ScoreNote copyForScore({
+    NoteExpression? expression,
+    int? id,
+    int? measureNumber,
+    double? startBeat,
+    int? tupletCount,
+    bool celloFingering = true,
+    ScoreClef? clef,
+  }) => ScoreNote(
+    id: id ?? this.id,
+    midi: midi,
+    noteName: noteName,
+    octave: octave,
+    durationBeats: durationBeats,
+    startBeat: startBeat ?? this.startBeat,
+    measureNumber: measureNumber ?? this.measureNumber,
+    isRest: isRest,
+    tiedFromPrevious: tiedFromPrevious,
+    expression: expression ?? this.expression,
+    tupletIndex: tupletIndex,
+    tupletSize: tupletSize,
+    tupletNormal: tupletNormal,
+    tupletCount: tupletCount ?? this.tupletCount,
+    clef: clef ?? this.clef,
+    accidental: accidental,
+    fingering: recommendedFingering,
+    celloFingering: celloFingering,
+  );
 
   String get displayName => isRest ? '休止' : '$noteName$octave';
 
@@ -170,6 +226,7 @@ class ScoreMeasure {
 /// Complete score representation.
 class MusicalScore {
   final String id;
+  final Instrument instrument;
   final String title;
   final String composer;
   final String keySignature;
@@ -183,10 +240,15 @@ class MusicalScore {
   final List<ScoreMeasure> measures;
   final PianoSources pianoSources;
   final List<ScoreNote> allNotes;
+  late final bool hasExpression = allNotes.any((n) => n.expression.isNotEmpty);
+  late final bool hasWrittenSlurs = allNotes.any(
+    (n) => n.expression.slurToNext,
+  );
 
   MusicalScore({
     required this.id,
     required this.title,
+    this.instrument = Instrument.cello,
     required this.composer,
     this.keySignature = 'C',
     this.tempoBpm = 80.0,

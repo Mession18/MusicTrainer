@@ -26,6 +26,17 @@ class TempoFollower {
   final List<double> _ratios = [];
   double _delay = 0;
 
+  // Keep the indicator through one attack window, never through a missed
+  // pair or a rest. Exact playing at the current rate counts as tracking.
+  bool tracking(int index) =>
+      index >= start &&
+      index <= end &&
+      !notes[index].isRest &&
+      index >= _previous - 1 &&
+      index <= _previous + 1 &&
+      (_ratios.length >= 3 ||
+          (_ratios.length == 2 && (_ratios.last - _ratios.first).abs() <= .1));
+
   void reset() {
     _candidate = _lastPitch = null;
     _frames = 0;

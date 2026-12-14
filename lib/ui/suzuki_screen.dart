@@ -3,6 +3,7 @@ import '../core/score/phrase_plan.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
 import '../core/score/study_books.dart';
+import '../core/score/triplet_editions.dart';
 import 'import_score_screen.dart';
 import 'phrase_picker.dart';
 import 'practice_screen.dart';
@@ -18,6 +19,7 @@ const _heading = TextStyle(
 final _history = PracticeHistoryManager();
 
 String _kind(MusicalScore score) {
+  if (score.tags.contains('三连音版')) return '三连音版';
   if (score.id.startsWith('import_')) return '我的谱';
   if (score.tags.contains('独立改编')) return '独立改编';
   if (score.tags.contains('自编练习')) return '技巧预备';
@@ -170,9 +172,9 @@ class _SuzukiScreenState extends State<SuzukiScreen> {
                             p.book.theme,
                             p.play,
                             p.listen,
-                            for (final id in p.scores)
+                            for (final id in TripletEdition.choices(p.scores))
                               ...?_history.findScore(id)?.tags,
-                            for (final id in p.scores)
+                            for (final id in TripletEdition.choices(p.scores))
                               _history.findScore(id)?.title ?? '',
                             _history.linkedScore(p.key)?.title ?? '',
                           ].any((s) => s.toLowerCase().contains(query)),
@@ -331,7 +333,8 @@ class _SuzukiScreenState extends State<SuzukiScreen> {
                         final p = entries[i - 1];
                         final checked = _history.reviewed(p.key);
                         final chosen = _history.studyEdition(p.key);
-                        final primary = p.scores.contains(chosen)
+                        final primary =
+                            TripletEdition.choices(p.scores).contains(chosen)
                             ? _history.findScore(chosen!)!
                             : _history.linkedScore(p.key) ??
                                   _history.findScore(p.scores.first)!;
@@ -600,7 +603,8 @@ class _StudyPageState extends State<_StudyPage> {
     final choices = [
       if (_history.linkedScore(piece.key) case final MusicalScore linked)
         linked,
-      for (final id in piece.scores) _history.findScore(id)!,
+      for (final id in TripletEdition.choices(piece.scores))
+        _history.findScore(id)!,
     ];
     final s =
         choices.where((sc) => sc.id == _choice).firstOrNull ?? choices.first;

@@ -209,6 +209,8 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                             for (final example in ScoreExample.values)
                               ListTile(
                                 leading: Icon(switch (example) {
+                                  ScoreExample.dawn =>
+                                    Icons.wb_twilight_outlined,
                                   ScoreExample.dusk => Icons.graphic_eq_rounded,
                                   ScoreExample.flow => Icons.speed_rounded,
                                   ScoreExample.willow => Icons.piano_outlined,

@@ -64,6 +64,7 @@ class DailyPlan {
     required MusicalScore? Function(String) findScore,
     NoteReviewBook? priorReviews,
     String? choice,
+    List<MusicalScore> studio = const [],
   }) {
     final day = dayOf(now);
     final tomorrow = DateTime(day.year, day.month, day.day + 1);
@@ -80,35 +81,79 @@ class DailyPlan {
       }
     }
     prior.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    final lessons = CelloCurriculumManager.allSteps;
-    final first = lessons.first;
-    final warm = DailyTask(
-      '空弦热身',
-      '按 C、G、D、A 换弦，每根弦拉足四拍。',
-      first.score,
-      first.startIndex,
-      first.endIndex,
-      first.score.tempoBpm,
-    );
-    final focus =
-        _focus(
-          prior,
-          findScore,
-          priorReviews ?? NoteReviewBook.generate(prior, findScore),
-        ) ??
-        DailyTask(
-          '换弦与节拍',
-          '从 A 弦逐根回到 C 弦，每音两拍。最后的低音 C 拉足四拍。',
-          first.score,
-          first.endIndex + 1,
-          first.score.allNotes.length - 1,
-          first.score.tempoBpm,
-        );
     final selected = choice == null ? null : findScore(choice);
-    final study = selected == null
-        ? _study(prior, lessons, findScore)
-        : _piece(selected, '自选曲目');
-    final tasks = [warm, focus, study];
+    final tasks = <DailyTask>[];
+    if (studio.isNotEmpty) {
+      DailyTask lesson(MusicalScore s, String title) => DailyTask(
+        title,
+        s.teachingFocus,
+        s,
+        0,
+        s.allNotes.length - 1,
+        s.tempoBpm,
+      );
+      final warm = studio.first;
+      final practice = studio
+          .skip(studio.length > 2 ? 2 : 1)
+          .firstWhere(
+            (s) => !prior.any(lesson(s, '')._coveredBy),
+            orElse: () => studio.last,
+          );
+      final recent = prior
+          .where(
+            (r) =>
+                findScore(r.scoreId) != null &&
+                (r.accuracy < 90 || r.reviewStart != null),
+          )
+          .firstOrNull;
+      DailyTask? review;
+      if (recent != null) {
+        final s = findScore(recent.scoreId)!;
+        final ok = _valid(s, recent.reviewStart, recent.reviewEnd);
+        review = DailyTask(
+          '难点慢练',
+          recent.primaryWeakness ?? '先唱出音名，再用慢速跟拍。',
+          s,
+          ok ? recent.reviewStart! : 0,
+          ok ? recent.reviewEnd! : s.allNotes.length - 1,
+          s.tempoBpm * .75,
+        );
+      }
+      tasks.addAll([
+        lesson(warm, '准备练习'),
+        review ?? lesson(studio.length > 1 ? studio[1] : warm, '基本功'),
+        selected == null ? lesson(practice, '今日课程') : lesson(selected, '自选曲目'),
+      ]);
+    } else {
+      final lessons = CelloCurriculumManager.allSteps;
+      final first = lessons.first;
+      final warm = DailyTask(
+        '空弦热身',
+        '按 C、G、D、A 换弦，每根弦拉足四拍。',
+        first.score,
+        first.startIndex,
+        first.endIndex,
+        first.score.tempoBpm,
+      );
+      final focus =
+          _focus(
+            prior,
+            findScore,
+            priorReviews ?? NoteReviewBook.generate(prior, findScore),
+          ) ??
+          DailyTask(
+            '换弦与节拍',
+            '从 A 弦逐根回到 C 弦，每音两拍。最后的低音 C 拉足四拍。',
+            first.score,
+            first.endIndex + 1,
+            first.score.allNotes.length - 1,
+            first.score.tempoBpm,
+          );
+      final study = selected == null
+          ? _study(prior, lessons, findScore)
+          : _piece(selected, '自选曲目');
+      tasks.addAll([warm, focus, study]);
+    }
 
     // Count one pass once. Prefer exact sections before considering longer
     // passes, e.g. a whole piece that also contains the day's review bar.

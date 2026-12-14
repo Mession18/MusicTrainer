@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import '../core/audio/score_wave.dart';
 import '../core/audio/tone_audio_service.dart';
 import '../core/score/import_part.dart';
+import '../core/instruments/instrument.dart';
 import '../core/score/piano_arrangement.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_import.dart';
@@ -15,6 +16,7 @@ import '../core/score/score_model.dart';
 import 'sheet_music_painter.dart';
 
 enum ScoreExample {
+  dawn('Dawn.musicxml', '晨风', '力度、连奏与跳音 · 12 小节'),
   dusk('Dusk.musicxml', '暮歌', '三拍子连弓与渐强渐弱 · 12 小节'),
   flow('Flow.musicxml', '流光', '变速与五、六、七连音 · 8 小节'),
   willow('Willow.musicxml', '柳岸', '三连音与钢琴伴奏 · 8 小节');
@@ -29,11 +31,12 @@ Future<MusicalScore?> pickPracticeScore(
   BuildContext context, {
   bool link = false,
   ScoreExample? example,
+  Instrument instrument = Instrument.cello,
   ValueChanged<bool>? onPiano,
 }) async {
   final source = example == null
-      ? await _pickFile(context)
-      : await _example(example);
+      ? await _pickFile(context, instrument)
+      : await _example(example, instrument);
   if (!context.mounted || source == null) return null;
   final part = await Navigator.of(context).push<ImportPart>(
     MaterialPageRoute(
@@ -46,15 +49,27 @@ Future<MusicalScore?> pickPracticeScore(
     ),
   );
   if (!context.mounted || part == null) return null;
-  return PracticeHistoryManager().addImport(source, part);
+  return PracticeHistoryManager.forInstrument(
+    instrument,
+  ).addImport(source, part);
 }
 
-Future<ScoreImport> _example(ScoreExample example) async {
+Future<ScoreImport> _example(
+  ScoreExample example,
+  Instrument instrument,
+) async {
   final asset = await rootBundle.load('examples/${example.file}');
-  return ScoreImport.read(Uint8List.sublistView(asset), example.file);
+  return ScoreImport.read(
+    Uint8List.sublistView(asset),
+    example.file,
+    instrument: instrument,
+  );
 }
 
-Future<ScoreImport?> _pickFile(BuildContext context) async {
+Future<ScoreImport?> _pickFile(
+  BuildContext context,
+  Instrument instrument,
+) async {
   final mobile =
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
@@ -73,7 +88,11 @@ Future<ScoreImport?> _pickFile(BuildContext context) async {
   if ((await file.length() ?? 0) > ScoreImport.maxBytes) {
     throw const FormatException('文件超过 12 MB，请按乐章拆分再试。');
   }
-  return ScoreImport.read(await file.readAsBytes(), file.name);
+  return ScoreImport.read(
+    await file.readAsBytes(),
+    file.name,
+    instrument: instrument,
+  );
 }
 
 class ImportScoreScreen extends StatefulWidget {
@@ -164,12 +183,15 @@ class _ImportScoreState extends State<ImportScoreScreen> {
 
   ImportPart _preferred() {
     final available = widget.source.parts.where((p) => p.score != null);
+    if (widget.piano) return available.first;
     return available
             .where(
-              (p) => RegExp(
-                r'大提琴|cello|violoncelle',
-                caseSensitive: false,
-              ).hasMatch(p.label),
+              (p) => RegExp(switch (p.score!.instrument) {
+                Instrument.cello => r'大提琴|cello|violoncelle',
+                Instrument.violin => r'小提琴|violin(?!cel)',
+                Instrument.viola => r'中提琴|viola',
+                Instrument.piano => r'钢琴|piano|keyboard',
+              }, caseSensitive: false).hasMatch(p.label),
             )
             .firstOrNull ??
         available.first;
@@ -361,7 +383,10 @@ class _ImportScoreState extends State<ImportScoreScreen> {
   Widget build(BuildContext context) {
     final choices = widget.source.parts.length;
     final existing =
-        PracticeHistoryManager().findScore(widget.source.idFor(part)) != null;
+        PracticeHistoryManager.forInstrument(
+          score.instrument,
+        ).findScore(widget.source.idFor(part)) !=
+        null;
     final notes = score.allNotes;
     final first = notes[_first];
     final meter = score.measures.first;
@@ -536,9 +561,10 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                             ),
                           ),
                         ),
-                      if (notes.any(
-                        (n) => !n.isRest && n.recommendedFingering == null,
-                      ))
+                      if (score.instrument == Instrument.cello &&
+                          notes.any(
+                            (n) => !n.isRest && n.recommendedFingering == null,
+                          ))
                         const Text('部分音符没有推荐指法，请按谱自行选择把位。'),
                       if (_warning case final warning?) Text(warning),
                       if (existing)

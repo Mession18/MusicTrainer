@@ -7,6 +7,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'cello_bank.dart';
+import '../instruments/instrument.dart';
 import 'piano_bank.dart';
 
 import '../cello/bowing_techniques.dart';
@@ -105,16 +106,27 @@ class ToneAudioService {
     return ByteData.sublistView(bytes);
   }
 
-  Future<CelloBank>? _loading;
+  final _loading = <Instrument, Future<CelloBank>>{};
   Future<PianoBank>? _pianoLoading;
-  Future<CelloBank> _instrument() => _loading ??= _loadBank();
+  Future<CelloBank> _instrument([Instrument kind = Instrument.cello]) =>
+      _loading[kind] ??= _loadBank(kind);
 
-  Future<CelloBank> _loadBank() async {
+  Future<CelloBank> _loadBank(Instrument kind) async {
+    final (first, last) = switch (kind) {
+      Instrument.violin => (54, 90),
+      Instrument.viola => (48, 87),
+      Instrument.cello => (36, 84),
+      Instrument.piano => throw ArgumentError('钢琴需使用钢琴音源'),
+    };
     try {
-      final asset = await rootBundle.load(CelloBank.asset);
-      return CelloBank.decode(Uint8List.sublistView(asset));
+      final asset = await rootBundle.load('assets/audio/${kind.name}.bank');
+      return CelloBank.decode(
+        Uint8List.sublistView(asset),
+        first: first,
+        last: last,
+      );
     } catch (_) {
-      _loading = null;
+      _loading.remove(kind);
       rethrow;
     }
   }
@@ -356,12 +368,15 @@ class ToneAudioService {
     double pianoVolume,
   ) async {
     if (score.allNotes.isEmpty) throw ArgumentError('无法播放空谱');
+    final keyboard = includeMelody && score.instrument.isKeyboard;
     final backing = piano.isEmpty || !pianoVolume.isFinite || pianoVolume <= 0
         ? null
         : _PianoKey(piano, pianoVolume.clamp(0.0, 1.0));
     // Do not touch the sample asset for silent or click-only practice.
-    final cello = includeMelody ? await _instrument() : null;
-    final keys = backing == null
+    final cello = includeMelody && !keyboard
+        ? await _instrument(score.instrument)
+        : null;
+    final keys = backing == null && !keyboard
         ? null
         : await (_pianoLoading ??= _loadPiano());
     final wave = ScoreWave(
@@ -465,10 +480,55 @@ class ToneAudioService {
 
   Future<void> playMidiNote(
     int midi, {
+    Instrument instrument = Instrument.cello,
     double durationSeconds = 0.6,
     double volume = 0.90,
   }) async {
-    if (midi <= 0) return;
+    if (midi <= 0 || !isAudioEnabled) return;
+    if (instrument != Instrument.cello) {
+      _lastError = null;
+      await _preview.play(() async {
+        final data = MusicalScore(
+          id: 'reference',
+          title: '参考音',
+          composer: '',
+          tempoBpm: 60,
+          instrument: instrument,
+          measures: [
+            ScoreMeasure(
+              number: 1,
+              notes: [
+                ScoreNote(
+                  id: 0,
+                  midi: midi,
+                  noteName: NoteConverter.noteNames[midi % 12],
+                  octave: midi ~/ 12 - 1,
+                  durationBeats: durationSeconds,
+                  startBeat: 0,
+                  measureNumber: 1,
+                  celloFingering: false,
+                ),
+              ],
+            ),
+          ],
+        );
+        final key = (instrument, midi, durationSeconds);
+        return _tones.get(
+          key,
+          ScoreWave(
+            score: data,
+            tempoBpm: 60,
+            includeMelody: true,
+            includeMetronome: false,
+            cello: instrument.isKeyboard ? null : await _instrument(instrument),
+            pianoBank: instrument.isKeyboard
+                ? await (_pianoLoading ??= _loadPiano())
+                : null,
+          ).chunks,
+        );
+      }, volume: volume);
+      return;
+    }
     await playCustomTone(
       frequency: NoteConverter.midiToFrequency(midi),
       durationSeconds: durationSeconds,
@@ -494,7 +554,7 @@ class ToneAudioService {
       ];
 
   Future<void> preloadScoreNotes(MusicalScore score) async {
-    if (!isAudioEnabled) return;
+    if (!isAudioEnabled || score.instrument != Instrument.cello) return;
     // Whole-score playback never uses these files. Warm just the first
     // audition so preloading cannot flood the worker while the score starts.
     for (final note in score.allNotes) {

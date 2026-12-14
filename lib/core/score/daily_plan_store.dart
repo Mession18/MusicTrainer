@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'daily_plan.dart';
+import '../instruments/instrument.dart';
 import 'practice_history_manager.dart';
 import 'score_model.dart';
 
@@ -50,6 +51,7 @@ class DailyPlanStore extends ChangeNotifier {
     plan = DailyPlan.generate(
       now: now,
       records: records,
+      studio: history.lessons.map((l) => l.score).toList(),
       priorReviews: _earlierReviews,
       findScore: history.findScore,
       choice: _choice?.day == day ? _choice?.score : null,
@@ -69,7 +71,10 @@ class DailyPlanStore extends ChangeNotifier {
     if (kIsWeb) return;
     try {
       final dir = directory ?? await getApplicationSupportDirectory();
-      final file = _file = File('${dir.path}/daily-plan.json');
+      final suffix = history.instrument == Instrument.cello
+          ? ''
+          : '-${history.instrument.name}';
+      final file = _file = File('${dir.path}/daily-plan$suffix.json');
       if (!await file.exists()) return;
       final data = jsonDecode(await file.readAsString()) as Map;
       if (_disposed || _changed || data['score'] == null) return;

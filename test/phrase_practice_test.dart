@@ -91,7 +91,14 @@ void main() {
     },
   );
 
-  for (final (volume, count) in [(5, 13), (6, 18), (7, 26)]) {
+  for (final (volume, count) in [
+    (5, 13),
+    (6, 18),
+    (7, 26),
+    (8, 16),
+    (9, 12),
+    (10, 14),
+  ]) {
     test(
       'Book $volume plays every loop with the printed strokes and exact beat length',
       () {

@@ -52,6 +52,7 @@ class NoteEvidence {
     double durationMs, {
     bool wait = false,
     bool complete = true,
+    bool keyboard = false,
   }) {
     if (!complete) _segment++;
     if (note.isRest) return;
@@ -60,10 +61,12 @@ class NoteEvidence {
     // finished note to mark on the staff or use in a transition drill.
     note.isEvaluated = complete;
     final requiredFrames = (durationMs * .2 / _frameMs).ceil().clamp(2, 4096);
-    if (_cents.length < (wait ? 7 : requiredFrames)) return;
+    // A piano key can decay well before the end of a long written note.
+    final minimum = keyboard ? requiredFrames.clamp(3, 6) : requiredFrames;
+    if (_cents.length < (wait ? 7 : minimum)) return;
     final samples = wait ? _cents.sublist(_cents.length - 7) : _cents;
     final median = _median(samples);
-    if (complete && !wait) _measureSound(note, durationMs, median);
+    if (complete && !wait) _measureSound(note, durationMs, median, keyboard);
     final correct = samples.where((x) => x.abs() <= 10).length;
     if ((!wait || _stable >= 7) &&
         median.abs() <= 10 &&
@@ -84,13 +87,18 @@ class NoteEvidence {
         2;
   }
 
-  void _measureSound(ScoreNote note, double durationMs, double median) {
+  void _measureSound(
+    ScoreNote note,
+    double durationMs,
+    double median,
+    bool keyboard,
+  ) {
     final frames = _timeline.length;
     final observedMs = frames * _frameMs;
     if (frames > 4096 ||
         durationMs < 500 ||
         (observedMs - durationMs).abs() > durationMs * .15 ||
-        _cents.length < frames * .4) {
+        (!keyboard && _cents.length < frames * .4)) {
       return;
     }
 
@@ -116,8 +124,12 @@ class NoteEvidence {
       return;
     }
     final sound = supported / frames;
-    if (sound < .4 || nearCount < supported * .6) return;
-    final long = note.durationBeats >= 1.5;
+    if ((keyboard ? supported < 5 : sound < .4) || nearCount < supported * .6) {
+      return;
+    }
+    // A printed staccato asks for space, even on a written half note.
+    final long =
+        !keyboard && note.durationBeats >= 1.5 && !note.expression.staccato;
     note.soundWindow = (
       segment: _segment,
       leadingMs: (first * _frameMs).round(),

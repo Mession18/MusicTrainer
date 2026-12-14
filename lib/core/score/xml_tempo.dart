@@ -13,14 +13,15 @@ typedef _Rate = ({
 class _XmlTempo {
   static const _maxMarks = 4096;
   final _marks = <_Rate>[];
+  final _lines = _TempoLines();
   bool _invalid = false, _skipped = false, _overflow = false;
   double? _firstBpm;
   int _measure = 0;
   double _divisions = 1;
 
-  // A temporary location move around a tempo sign does not move an
+  // A temporary location move around a direction does not move an
   // attack. Never accept a move which also displaces a chord or a rest.
-  static bool onlyTempoOffsets(XmlElement voice) {
+  static bool onlyMarkOffsets(XmlElement voice) {
     var offset = 0.0;
     var seen = false;
     for (final e in voice.childElements) {
@@ -30,7 +31,12 @@ class _XmlTempo {
         if (value == null) return false;
         offset += value;
       } else if (offset.abs() > _epsilon) {
-        if (e.name.local != 'Tempo') return false;
+        if (e.name.local != 'Tempo' &&
+            e.name.local != 'Dynamic' &&
+            !_TempoLines.native(e) &&
+            !_XmlExpression.isHairpin(e)) {
+          return false;
+        }
         seen = true;
       }
     }
@@ -39,9 +45,11 @@ class _XmlTempo {
 
   _XmlTempo.read(XmlElement part, bool native) {
     if (native
-        ? part.findAllElements('Tempo').isEmpty
+        ? part.findAllElements('Tempo').isEmpty &&
+              !part.findAllElements('Spanner').any(_TempoLines.native)
         : part.findAllElements('sound').isEmpty &&
-              part.findAllElements('metronome').isEmpty) {
+              part.findAllElements('metronome').isEmpty &&
+              part.findAllElements('words').isEmpty) {
       return;
     }
     for (final bar in part.childElements) {
@@ -63,7 +71,8 @@ class _XmlTempo {
         continue;
       }
       if (native) {
-        if (bar.findAllElements('Tempo').isNotEmpty) {
+        if (bar.findAllElements('Tempo').isNotEmpty ||
+            bar.findAllElements('Spanner').any(_TempoLines.native)) {
           _voice(bar);
           for (final voice in bar.findElements('voice')) {
             _voice(voice);
@@ -118,6 +127,10 @@ class _XmlTempo {
     var fromEnd = false;
     final group = _Triplets(_measure + 1);
     for (final e in voice.childElements) {
+      if (_TempoLines.native(e)) {
+        _lines.spanner(e, (bar: _measure, offset: cursor, fromEnd: fromEnd));
+        continue;
+      }
       if (e.name.local == 'Tempo') {
         _nativeMark(e, cursor, fromEnd);
         continue;
@@ -195,6 +208,9 @@ class _XmlTempo {
         : cursor +
               (double.tryParse(delta.innerText.trim()) ?? double.nan) /
                   _divisions;
+    if (e.name.local == 'direction') {
+      _lines.direction(e, (bar: _measure, offset: at(offset), fromEnd: false));
+    }
     if (tempo != null) {
       final delta =
           sound?.getElement('offset') ??
@@ -235,6 +251,26 @@ class _XmlTempo {
     var clipped = false;
     final end = bars.last.startBeat + bars.last.actualDurationBeats;
     final points = <int, ({double beat, double bpm, bool playback})>{};
+    final lines = <_Ramp>{};
+    var skippedRamp = sources.any((s) => s._lines.skipped);
+    int tick(double beat) => (beat * 1e8).round();
+    for (final s in sources) {
+      lines.addAll(
+        s._lines.resolve(bars, s._measure, () => skippedRamp = true),
+      );
+    }
+    final orderedLines = lines.toList()
+      ..sort((a, b) => a.start.compareTo(b.start));
+    final ramps = <int, _Ramp>{};
+    for (final (i, line) in orderedLines.indexed) {
+      if ((i > 0 && orderedLines[i - 1].stop > line.start + _epsilon) ||
+          (i + 1 < orderedLines.length &&
+              orderedLines[i + 1].start < line.stop - _epsilon)) {
+        skippedRamp = true;
+        continue;
+      }
+      ramps[tick(line.stop)] = line;
+    }
     for (final source in sources) {
       for (final m in source._marks) {
         if (m.measure >= bars.length ||
@@ -252,35 +288,69 @@ class _XmlTempo {
           continue;
         }
         final beat = bar.startBeat + offset.clamp(0.0, length);
-        if (beat >= end - 1e-8) continue;
+        if (beat >= end - 1e-8 && !ramps.containsKey(tick(beat))) continue;
         // Collapse tiny numerical differences between tuplet-derived and
         // division-based positions. Explicit playback beats printed text,
         // then prefer the selected part at an otherwise identical position.
-        final key = (beat * 1e8).round();
+        final key = tick(beat);
         if (!m.playback && points[key]?.playback == true) continue;
         final bpm = m.bpm.clamp(10.0, 300.0);
         if (bpm != m.bpm) clipped = true;
         points[key] = (beat: beat, bpm: bpm, playback: m.playback);
       }
     }
-    final ordered = points.values.toList()
-      ..sort((a, b) => a.beat.compareTo(b.beat));
+    final ordered = {...points.keys, ...ramps.keys}.toList()..sort();
     final incomplete = sources.any((s) => s._overflow);
     final fallback = _firstBpm ?? top?._firstBpm ?? 80.0;
-    final first = incomplete ? fallback : ordered.firstOrNull?.bpm ?? fallback;
+    final first = incomplete
+        ? fallback
+        : ordered.map((k) => points[k]?.bpm).nonNulls.firstOrNull ?? fallback;
     final base = first.clamp(10.0, 300.0);
     if (first != base) clipped = true;
     final changes = <TempoChange>[];
     var previous = base;
-    for (final m in ordered) {
-      if ((m.bpm - previous).abs() < 1e-7) continue;
-      changes.add(TempoChange(m.beat, m.bpm));
-      previous = m.bpm;
+    double? lastMark;
+    for (final key in ordered) {
+      final mark = points[key], ramp = ramps[key];
+      if (ramp != null) {
+        final target = ramp.factor == null
+            ? mark?.bpm
+            : previous * ramp.factor!;
+        if (target != null &&
+            target.isFinite &&
+            target > 0 &&
+            lastMark != null &&
+            lastMark <= ramp.start + 1e-8 &&
+            (target - previous) * ramp.sign > 1e-7) {
+          final reached = target.clamp(10.0, 300.0);
+          if (reached != target) clipped = true;
+          previous = mark?.bpm ?? reached;
+          final at = mark?.beat ?? ramp.stop;
+          changes.add(
+            TempoChange(
+              at,
+              previous,
+              rampStartBeat: ramp.start < lastMark ? lastMark : ramp.start,
+              rampEndBpm: reached,
+            ),
+          );
+          lastMark = at;
+          continue;
+        }
+        skippedRamp = true;
+      }
+      if (mark == null || mark.beat >= end - 1e-8) continue;
+      lastMark = mark.beat;
+      if ((mark.bpm - previous).abs() < 1e-7) continue;
+      changes.add(TempoChange(mark.beat, mark.bpm));
+      previous = mark.bpm;
     }
     final overflow = changes.length > _maxMarks || incomplete;
     if (overflow) changes.clear();
     final notes = [
       if (changes.isNotEmpty) '已读取 ${changes.length} 处变速',
+      if (changes.any((m) => m.rampStartBeat != null)) '按拍位连续渐快或渐慢',
+      if (skippedRamp) '部分渐变速度的起止或目标不明确，已略过渐变',
       if (skipped)
         ordered.isEmpty
             ? '速度标记无法定位，按 ${base.round()} BPM 定速练习'

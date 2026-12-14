@@ -129,7 +129,8 @@ class MidiParser {
   final _backing = <PianoPart>[];
   int _expanded = 0;
 
-  MidiParser._();
+  final ScoreRange _range;
+  MidiParser._(this._range);
 
   List<TempoChange> _tempoClock() {
     _tempos.putIfAbsent(0, () => 500000);
@@ -188,8 +189,17 @@ class MidiParser {
     return result;
   }
 
-  static List<ImportPart> parse(Uint8List bytes, String name) =>
-      MidiParser._()._read(_Reader(bytes), name);
+  static List<ImportPart> parse(
+    Uint8List bytes,
+    String name, {
+    int minMidi = 36,
+    int maxMidi = 84,
+    ScoreClef defaultClef = ScoreClef.bass,
+    // MIDI playback events already encode each performed pass.
+    bool expandRepeats = true,
+  }) => MidiParser._(
+    ScoreRange(minMidi, maxMidi, defaultClef),
+  )._read(_Reader(bytes), name);
 
   List<ImportPart> _read(_Reader input, String name) {
     if (input.size() != 0x4d546864) throw _bad;
@@ -444,10 +454,10 @@ class MidiParser {
     final events = _melody(line, choice);
     final low = events.map((e) => e.pitch).reduce(math.min);
     final high = events.map((e) => e.pitch).reduce(math.max);
-    final minOct = ((36 - low) / 12).ceil(),
-        maxOct = ((84 - high) / 12).floor();
+    final minOct = ((_range.minMidi - low) / 12).ceil(),
+        maxOct = ((_range.maxMidi - high) / 12).floor();
     if (minOct > maxOct) {
-      throw const FormatException('这条旋律的音域无法整体移入 C2–C6，请缩小音域或另选分轨。');
+      throw FormatException('这条旋律的音域无法整体移入 ${_range.label}，请缩小音域或另选分轨。');
     }
     final octave = 0.clamp(minOct, maxOct);
     final atEntry = _tempos.lastKeyBefore(events.first.start + 1);
@@ -457,7 +467,8 @@ class MidiParser {
     if (events.last.end * 60 / (_division * bpm) > 3600) throw _tooLong;
     final notices = <String>[
       if (choice != 'solo') '有重叠音，只保留${choice == 'high' ? '高' : '低'}音旋律，请听示范核对',
-      if (octave != 0) '已整体${octave > 0 ? '升' : '降'} ${octave.abs()} 个八度以适应大提琴',
+      if (octave != 0)
+        '已整体${octave > 0 ? '升' : '降'} ${octave.abs()} 个八度以适应 ${_range.label} 音域',
       if (_bends.contains((line.track, line.channel))) '忽略弯音',
     ];
     const sharp = [
@@ -515,7 +526,13 @@ class MidiParser {
       final bar = bars.length + 1;
       final notes = <ScoreNote>[];
       var cursor = start;
-      void emit(double end, int? pitch, {bool tie = false, int? tripletIndex}) {
+      void emit(
+        double end,
+        int? pitch, {
+        bool tie = false,
+        int? tripletIndex,
+        int? velocity,
+      }) {
         if (end <= cursor + 1e-8) return;
         if (end - cursor < 1 / 4096) {
           throw const FormatException('这条旋律有过短的音符或休止，请先在制谱软件中量化。');
@@ -525,11 +542,15 @@ class MidiParser {
         notes.add(
           ScoreNote(
             id: serial,
+            clef: _range.defaultClef,
             midi: midi,
             noteName: pitch == null ? 'R' : pitches[midi % 12],
             octave: pitch == null ? 0 : midi ~/ 12 - 1,
             isRest: pitch == null,
             tiedFromPrevious: tie,
+            expression: velocity == null
+                ? const NoteExpression()
+                : NoteExpression(velocity: velocity),
             tripletIndex: tripletIndex,
             durationBeats: end - cursor,
             startBeat: cursor,
@@ -554,6 +575,7 @@ class MidiParser {
           math.min(end, limit),
           e.pitch,
           tie: t < start - 1e-8,
+          velocity: e.velocity,
           tripletIndex: at < triplet + 3 ? at - triplet : null,
         );
         if (end > limit + 1e-8) break;
@@ -563,6 +585,7 @@ class MidiParser {
       bars.add(
         ScoreMeasure(
           number: bar,
+          clef: _range.defaultClef,
           notes: notes,
           timeSignatureNumerator: meter.top,
           timeSignatureDenominator: meter.bottom,

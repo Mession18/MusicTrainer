@@ -77,7 +77,9 @@ class ScoreWave {
         score.allNotes.isEmpty) {
       throw ArgumentError('无法播放空谱或无效速度');
     }
-    final bowPlan = expressive && includeMelody
+    final keyboard = includeMelody && score.instrument.isKeyboard;
+    final melodyKeys = <PianoNote>[];
+    final bowPlan = expressive && includeMelody && !keyboard
         ? PhrasePlan.forScore(score)
         : null;
     final phraseEnds = bowPlan?.phrases.map((p) => p.end).toSet();
@@ -101,7 +103,9 @@ class ScoreWave {
       throw ArgumentError('乐谱超出 WAV 长度上限');
     }
     int end = 0;
-    if (includeMelody && cello == null) throw ArgumentError('缺少大提琴音源');
+    if (includeMelody && !keyboard && cello == null) {
+      throw ArgumentError('缺少弦乐音源');
+    }
     int fadeIn = 0;
     int? soundStart;
     _Contour? contour;
@@ -125,12 +129,35 @@ class ScoreWave {
               1e-6) {
         i++;
       }
-      final stop = sample(notes[i].startBeat + notes[i].durationBeats);
-      if (start < 0 || stop <= start) {
+      final writtenEnd = sample(notes[i].startBeat + notes[i].durationBeats);
+      if (start < 0 || writtenEnd <= start) {
         throw ArgumentError('音符起点或时值无效');
       }
-      end = math.max(end, stop);
+      end = math.max(end, writtenEnd);
       if (!includeMelody || n.isRest || n.midi <= 0) continue;
+      // A dot shortens the sounding part only. Preserve the cursor, piano,
+      // metronome and loop boundary, and never cut through an earlier tie.
+      final cut = expressive && notes[i].expression.staccato;
+      final stop = cut
+          ? writtenEnd -
+                ((writtenEnd - sample(notes[i].startBeat)) * .42).floor()
+          : writtenEnd;
+      // Build from the selected slice, so a start inside a tie gets a fresh
+      // attack. The melody is independent of the accompaniment volume.
+      if (keyboard) {
+        final last = notes[i];
+        melodyKeys.add(
+          PianoNote(
+            n.midi,
+            n.startBeat,
+            last.startBeat - n.startBeat + last.durationBeats * (cut ? .58 : 1),
+            velocity: expressive
+                ? n.expression.attackVelocity(n.startBeat)
+                : .78,
+          ),
+        );
+        continue;
+      }
       final next = i + 1 < notes.length ? notes[i + 1] : null;
       final joins =
           next != null &&
@@ -163,7 +190,10 @@ class ScoreWave {
           expressive &&
           joins &&
           !same &&
-          (bowPlan != null
+          !next.expression.staccato &&
+          (score.hasWrittenSlurs
+              ? notes[i].expression.slurToNext
+              : bowPlan != null
               ? bowPlan.marks[startIndex + i + 1] == BowMark.carry
               : next.measureNumber == n.measureNumber &&
                     duration > sampleRate * .30 &&
@@ -171,8 +201,16 @@ class ScoreWave {
       // A stopped string changes pitch promptly under the left hand.
       // Crossing to another string leaves a little more resonance.
       final string = n.recommendedFingering?.string;
+      final partString = string == null && slur
+          ? score.instrument.placement(n.midi)?.string
+          : null;
       final sameString =
-          slur && string != null && string == next.recommendedFingering?.string;
+          slur &&
+          (string != null
+              ? string == next.recommendedFingering?.string
+              : partString != null &&
+                    partString ==
+                        score.instrument.placement(next.midi)?.string);
       final overlapSeconds = switch ((same, slur, expressive)) {
         (true, _, _) => .011,
         (_, true, _) => sameString ? .028 : .044,
@@ -186,7 +224,7 @@ class ScoreWave {
               math.min(duration ~/ 4, nextFrames ~/ 4),
             )
           : 0;
-      final short = duration < .24 * sampleRate;
+      final short = cut || duration < .24 * sampleRate;
       final attack = fadeIn > 0
           ? fadeIn
           : math.min(
@@ -200,10 +238,14 @@ class ScoreWave {
               (sampleRate * (short ? .025 : .125)).round(),
             );
       final accented = n.startBeat == downbeats[n.measureNumber];
-      final dynamics = expressive && accented && !connected ? 1.05 : 1.0;
+      final natural =
+          expressive &&
+          n.expression.levels.isEmpty &&
+          n.expression.velocity == null;
+      final dynamics = natural && accented && !connected ? 1.05 : 1.0;
       final finger = n.recommendedFingering?.finger.number;
       final open = finger == null
-          ? const {36, 43, 50, 57}.contains(n.midi)
+          ? score.instrument.openStrings.contains(n.midi)
           : finger == 0;
       final voice = cello!.stroke(
         frequency: NoteConverter.midiToFrequency(n.midi),
@@ -222,7 +264,7 @@ class ScoreWave {
             fadeIn > 0 &&
             notes[attackIndex - 1].midi == n.midi,
         vibrato: expressive && !open,
-        swell: expressive && !short && !connected && !slur,
+        swell: natural && !short && !connected && !slur,
       );
       events.add(
         _Sound(
@@ -236,7 +278,17 @@ class ScoreWave {
       connected = slur;
       fadeIn = same ? (tail * .78).round() : tail;
     }
-    PianoTrack? accompaniment;
+    PianoTrack? melody, accompaniment;
+    if (melodyKeys.isNotEmpty) {
+      if (pianoBank == null) throw ArgumentError('缺少钢琴音源');
+      melody = pianoBank!.sequence(
+        notes: melodyKeys,
+        sample: sample,
+        rate: sampleRate,
+        end: end,
+        volume: 1,
+      );
+    }
     if (piano.isNotEmpty && pianoVolume.isFinite && pianoVolume > 0) {
       if (pianoBank == null) throw ArgumentError('缺少钢琴音源');
       accompaniment = pianoBank!.sequence(
@@ -284,14 +336,26 @@ class ScoreWave {
     yield waveHeader(samples * repeats, sampleRate);
 
     events.sort((a, b) => a.start.compareTo(b.start));
-    final room = contours.isEmpty ? null : _Room(sampleRate, contours);
+    final room = contours.isEmpty
+        ? null
+        : _Room(
+            sampleRate,
+            contours,
+            notes.any(
+                  (n) =>
+                      n.expression.levels.isNotEmpty ||
+                      n.expression.velocity != null,
+                )
+                ? _WrittenGain(notes, sample, sampleRate)
+                : null,
+          );
     int phrase = 0;
     const block = 16384;
     int first = 0;
     for (int base = 0; base < samples; base += block) {
       final count = math.min(block, samples - base);
       final pcm = ByteData(count * 2);
-      if (events.isNotEmpty || accompaniment != null) {
+      if (events.isNotEmpty || melody != null || accompaniment != null) {
         final mix = Float32List(count);
         while (first < events.length && events[first].end <= base) {
           first++;
@@ -316,6 +380,7 @@ class ScoreWave {
         }
         // The recorded grand already has room ambience. Keep it out of the
         // cello's reverb and of the cello's phrase/rest envelope.
+        melody?.mix(mix, base);
         accompaniment?.mix(mix, base);
         if (includeMetronome) {
           for (
@@ -379,10 +444,63 @@ class _Contour {
   }
 }
 
+/// Translate imported quarter-beat levels into the same clock that drives
+/// the attacks. Clip to the chosen excerpt: a loop can begin on a dynamic
+/// already in force, or in the middle of a tied crescendo.
+class _WrittenGain {
+  final _knots = <({int at, double? gain, bool ramp})>[];
+  int _next = 0;
+  double? _last;
+  final double _alpha;
+
+  _WrittenGain(List<ScoreNote> notes, int Function(double) sample, int rate)
+    : _alpha = 1 - math.exp(-1 / (rate * .003)) {
+    for (final n in notes) {
+      final e = n.expression;
+      if (e.velocity case final v?) {
+        _knots.add((
+          at: sample(n.startBeat),
+          gain: NoteExpression.velocityGain(v),
+          ramp: false,
+        ));
+      } else if (e.levels.isNotEmpty) {
+        for (final point in e.levels) {
+          _knots.add((
+            at: sample(point.beat),
+            gain: point.gain,
+            ramp: point.ramp,
+          ));
+        }
+      } else if (_knots.isNotEmpty && _knots.last.gain != null) {
+        _knots.add((at: sample(n.startBeat), gain: null, ramp: false));
+      }
+    }
+  }
+
+  void reset() => _last = null;
+
+  double at(int frame, double fallback) {
+    while (_next < _knots.length && _knots[_next].at <= frame) {
+      _next++;
+    }
+    final prev = _next > 0 ? _knots[_next - 1] : null;
+    var target = prev?.gain ?? fallback;
+    if (prev != null && _next < _knots.length && _knots[_next].ramp) {
+      final next = _knots[_next];
+      target += (next.gain! - target) * (frame - prev.at) / (next.at - prev.at);
+    }
+    // Smooth sudden forte/piano changes during a held bow without creating
+    // another attack. Rest boundaries start with the new value immediately.
+    final last = _last ?? target;
+    return _last = last + (target - last) * _alpha;
+  }
+}
+
 /// A small, damped four-delay feedback network for close-miked samples.
 /// State continues across PCM blocks, but never crosses a rest or A–B cut.
 class _Room {
   final List<_Contour> _contours;
+  final _WrittenGain? _written;
   int _current = 0;
   final List<Float64List> _lines;
   final _offset = Int32List(4);
@@ -390,7 +508,7 @@ class _Room {
   final int _fade;
   double _warm = 0;
 
-  _Room(int rate, this._contours)
+  _Room(int rate, this._contours, this._written)
     : _lines = [
         for (final ms in [23.3, 31.7, 43.1, 57.4])
           Float64List(math.max(1, (rate * ms / 1000).round())),
@@ -398,6 +516,7 @@ class _Room {
       _fade = math.max(1, (rate * .10).round());
 
   void reset() {
+    _written?.reset();
     _warm = 0;
     for (final line in _lines) {
       line.fillRange(0, line.length, 0);
@@ -412,7 +531,8 @@ class _Room {
       while (frame >= _contours[_current].end) {
         _current++;
       }
-      final gain = _contours[_current].gain(frame);
+      final contour = _contours[_current].gain(frame);
+      final gain = _written?.at(frame, contour) ?? contour;
       final dry = mix[i] * gain;
       _warm += .39 * (dry - _warm);
       double sum = 0;

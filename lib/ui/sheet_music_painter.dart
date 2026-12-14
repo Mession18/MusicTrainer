@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/audio/note_converter.dart';
+import '../core/instruments/instrument.dart';
 import '../core/score/score_model.dart';
 import '../core/score/phrase_plan.dart';
 
@@ -204,6 +205,8 @@ class _StaffIndex {
   final bars = <int>[];
   final naturals = <bool>[];
   final tupletStarts = <int>{};
+  final hairpins = <int, (int, int)>{};
+  bool markings = false;
   int overhang = 2;
   double minY = ScoreCanvasPainter.staffTop - 17;
   double maxY =
@@ -214,22 +217,46 @@ class _StaffIndex {
     : meterChanges = score.measures.any(
         (m) => ScoreCanvasPainter._changedMeter(score.measures.first, m),
       ) {
+    // One continuous wedge per marked run. A viewport or an A–B selection
+    // can bisect it without restarting the crescendo at each visible note.
+    final notes = score.allNotes;
+    for (int i = 0; i < notes.length; i++) {
+      final direction = notes[i].expression.hairpin;
+      if (direction == 0) continue;
+      final first = i;
+      while (i + 1 < notes.length &&
+          notes[i + 1].expression.hairpin == direction &&
+          notes[i + 1].expression.dynamicMark == null) {
+        i++;
+      }
+      for (int j = first; j <= i; j++) {
+        hairpins[j] = (first, i);
+      }
+    }
     final prior = <String, String?>{};
     for (final (index, measure) in score.measures.indexed) {
       prior.clear();
       for (final (local, n) in measure.notes.indexed) {
+        final e = n.expression;
+        if (e.dynamicMark != null ||
+            e.hairpin != 0 ||
+            e.slurToNext ||
+            e.staccato) {
+          markings = true;
+        }
         // Group by notation, including rests. Never infer a tuplet from
         // quantized MIDI durations or join fragments across a bar line.
         if (n.tupletIndex == 0 &&
-            local + n.tupletSize <= measure.notes.length) {
-          final group = measure.notes.getRange(local, local + n.tupletSize);
+            local + n.tupletCount <= measure.notes.length) {
+          final group = measure.notes.getRange(local, local + n.tupletCount);
           if (group.indexed.every(
             (entry) =>
                 entry.$2.tupletIndex == entry.$1 &&
-                entry.$2.tupletSize == n.tupletSize,
+                entry.$2.tupletSize == n.tupletSize &&
+                entry.$2.tupletCount == n.tupletCount,
           )) {
             tupletStarts.add(bars.length);
-            overhang = math.max(overhang, n.tupletSize - 1);
+            overhang = math.max(overhang, n.tupletCount - 1);
           }
         }
         bars.add(index);
@@ -340,7 +367,10 @@ class ScoreCanvasPainter extends CustomPainter {
     final headerBottom = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
     // A score-wide band avoids collisions with bow arcs and meter changes,
     // and keeps the staff stationary when a triplet enters the viewport.
-    final top = headerBottom + (layout.tupletStarts.isEmpty ? 0 : row * 1.15);
+    final markings = layout.markings;
+    final expressionTop =
+        headerBottom + (layout.tupletStarts.isEmpty ? 0 : row * 1.15);
+    final top = expressionTop + (markings ? row * 1.4 : 0);
     final bottom = height - row * 3.15;
     final minY = layout.minY, maxY = layout.maxY;
     final scale = math.min(1.0, (bottom - top) / (maxY - minY));
@@ -375,7 +405,8 @@ class ScoreCanvasPainter extends CustomPainter {
         if (i > 0 && _changedMeter(bar, current)) {
           final clef = switch (current.clef) {
             ScoreClef.bass => 'F',
-            ScoreClef.tenor => 'C',
+            ScoreClef.tenor => 'C4',
+            ScoreClef.alto => 'C3',
             ScoreClef.treble => 'G',
           };
           _musicLabel(
@@ -388,7 +419,10 @@ class ScoreCanvasPainter extends CustomPainter {
         }
       }
       if (note.tupletIndex == 0 && layout.tupletStarts.contains(i)) {
-        _drawTuplet(canvas, i, note.tupletSize, headerBottom, row);
+        _drawTuplet(canvas, i, note.tupletCount, headerBottom, row);
+      }
+      if (markings) {
+        _expression(canvas, note, i, expressionTop, row, layout.hairpins[i]);
       }
       _drawLabels(canvas, note, i, bottom, row);
     }
@@ -498,7 +532,14 @@ class ScoreCanvasPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
-    _musicLabel(canvas, '$count', center, y, math.min(row, 14), color: ink);
+    _musicLabel(
+      canvas,
+      '${score.allNotes[first].tupletSize}',
+      center,
+      y,
+      math.min(row, 14),
+      color: ink,
+    );
   }
 
   void _drawBows(Canvas canvas, double row) {
@@ -571,6 +612,72 @@ class ScoreCanvasPainter extends CustomPainter {
     return index == activeNoteIndex ? const Color(0xff166854) : Colors.black87;
   }
 
+  void _expression(
+    Canvas canvas,
+    ScoreNote note,
+    int index,
+    double top,
+    double row,
+    (int, int)? wedge,
+  ) {
+    final e = note.expression;
+    final x = _x(index);
+    final color = _inside(index) ? _bowInk : _outsideInk;
+    final pen = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    if (e.dynamicMark case final mark?) {
+      _musicLabel(
+        canvas,
+        mark,
+        x - 12,
+        top + .46 * row,
+        math.min(12, row - .3),
+        color: color,
+      );
+    }
+    if (wedge case (final first, final last)) {
+      final mark = score.allNotes[first].expression.dynamicMark;
+      final start = _x(first) + (mark == null ? -16 : 8);
+      final end = _x(last) + 22;
+      final left = first == index ? start : x - noteSpacing / 2;
+      final right = last == index ? end : x + noteSpacing / 2;
+      double gap(double at) {
+        final f = (at - start) / (end - start);
+        return (e.hairpin == 1 ? f : 1 - f) * row * .27;
+      }
+
+      final y = top + row * .46;
+      for (final sign in [-1, 1]) {
+        canvas.drawLine(
+          Offset(left, y + sign * gap(left)),
+          Offset(right, y + sign * gap(right)),
+          pen,
+        );
+      }
+    }
+    final y = top + row * 1.31;
+    if (e.slurToNext && index + 1 < score.allNotes.length) {
+      final next = _x(index + 1);
+      final depth = row * .52;
+      canvas.drawPath(
+        Path()
+          ..moveTo(x, y - (e.slurFromPrevious ? depth : 0))
+          ..quadraticBezierTo(
+            (x + next) / 2,
+            y - depth * 1.3,
+            next,
+            y - (score.allNotes[index + 1].expression.slurToNext ? depth : 0),
+          ),
+        pen,
+      );
+    }
+    if (e.staccato) {
+      canvas.drawCircle(Offset(x, y - 1), 2, Paint()..color = color);
+    }
+  }
+
   void _drawLabels(
     Canvas canvas,
     ScoreNote note,
@@ -602,6 +709,22 @@ class ScoreCanvasPainter extends CustomPainter {
         x,
         base + 1.58 * row,
         size,
+        color: _inside(index) ? const Color(0xff8e4e26) : _outsideInk,
+      );
+    }
+    if (!note.isRest && score.instrument != Instrument.cello) {
+      final place = score.instrument.placement(note.midi);
+      final text = place == null
+          ? (score.instrument.isKeyboard
+                ? score.instrument.guide(note.midi).split(' · ').last
+                : '高把位')
+          : '${NoteConverter.noteNames[score.instrument.openStrings[place.string] % 12]}·${place.finger}';
+      _musicLabel(
+        canvas,
+        text,
+        x,
+        base + 1.58 * row,
+        math.min(size, 10.2),
         color: _inside(index) ? const Color(0xff8e4e26) : _outsideInk,
       );
     }
@@ -815,7 +938,9 @@ class ScoreCanvasPainter extends CustomPainter {
         for (final oy in [6.0, 18.0]) {
           canvas.drawCircle(Offset(26, oy), 1.9, dot);
         }
+      case ScoreClef.alto:
       case ScoreClef.tenor:
+        if (clef == ScoreClef.alto) canvas.translate(0, lineSpacing);
         canvas.drawLine(
           const Offset(3, -12),
           const Offset(3, 36),
@@ -854,10 +979,11 @@ class ScoreCanvasPainter extends CustomPainter {
   static double getYForNote(ScoreNote note) {
     final letter = 'CDEFGAB'.indexOf(note.noteName[0]);
     if (letter < 0) return getYForMidi(note.midi);
-    // D3, A3 and B4 are the center lines of bass, tenor and treble.
+    // D3, A3, C4 and B4 are the center lines of bass, tenor, alto and treble.
     final center = switch (note.clef) {
       ScoreClef.bass => 3 * 7 + 1,
       ScoreClef.tenor => 3 * 7 + 5,
+      ScoreClef.alto => 4 * 7,
       ScoreClef.treble => 4 * 7 + 6,
     };
     return staffTop +

@@ -58,7 +58,75 @@ Widget _chart(
   ),
 );
 
+PitchProfile? _profile(List<double?> frames, {bool complete = true}) {
+  final builder = PitchTraceBuilder();
+  for (final f in frames) {
+    builder.add(9, f);
+  }
+  return builder
+      .snapshot()
+      .withCompleteNotes((i) => i == 9 && complete)
+      .profile(9);
+}
+
 void main() {
+  test(
+    'pitch profile trims transients and compares absolute central error',
+    () {
+      final frames = List<double?>.generate(
+        60,
+        (i) => i < 6 || i >= 54
+            ? -300.0
+            : i < 21
+            ? -16.0
+            : i < 39
+            ? -4.0
+            : 8.0,
+      );
+      frames[15] = 1100;
+      final profile = _profile(frames)!;
+      expect(profile.centerCents, -4);
+      expect(profile.driftCents, 24);
+      expect(_profile(frames.reversed.toList())!.driftCents, -24);
+      final before = _profile(List.filled(42, 19))!;
+      expect(before.driftCents, isNull);
+      expect(profile.improvementFrom(before), 15);
+      expect(before.improvementFrom(profile), -15);
+      expect(profile.improvementFrom(null), isNull);
+      expect(profile.improvementFrom(_profile(List.filled(90, 8))), isNull);
+      final noisy = _profile(List.generate(64, (i) => i.isEven ? 4 : 16));
+      expect(noisy, isNotNull);
+      expect(profile.improvementFrom(noisy), isNull);
+    },
+  );
+
+  test(
+    'insufficient, interrupted, ambiguous or unstable notes get no profile',
+    () {
+      expect(_profile(List.filled(31, 10)), isNull);
+      expect(_profile(List.filled(60, 10), complete: false), isNull);
+      expect(_profile(List.filled(60, null)), isNull);
+      expect(_profile(List.filled(60, 1200)), isNull);
+      expect(_profile(List.generate(60, (i) => i.isEven ? -30 : 30)), isNull);
+      expect(
+        _profile(List.generate(100, (i) => i >= 38 && i <= 40 ? null : 1)),
+        isNull,
+      );
+      expect(_profile(List.generate(64, (i) => i % 3 == 0 ? null : 2)), isNull);
+      final peak = _profile(
+        List.generate(
+          60,
+          (i) => i < 21
+              ? -5
+              : i < 39
+              ? 26
+              : 9,
+        ),
+      );
+      expect(peak!.driftCents, isNull);
+    },
+  );
+
   test(
     'frames retain gaps and snapshot remains immutable across seeks and loops',
     () {

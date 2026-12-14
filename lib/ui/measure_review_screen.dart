@@ -5,6 +5,7 @@ import '../core/audio/practice_take.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/score_model.dart';
 import 'pitch_trace_chart.dart';
+import 'sheet_music_painter.dart';
 
 typedef MeasurePracticeChoice = ({int start, int end, bool loop});
 
@@ -56,22 +57,30 @@ class _Bar {
   }
 }
 
+Future<void> _playClip(
+  BuildContext context,
+  PracticeTake take,
+  TakeClip clip,
+) async {
+  if (take.position.value?.clip == clip) {
+    take.stop();
+    return;
+  }
+  try {
+    await take.replay(clip);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('这个片段暂时无法播放，请重试。')));
+    }
+  }
+}
+
 class _BarReplay extends StatelessWidget {
   const _BarReplay({required this.take, required this.bar});
   final PracticeTake take;
   final _Bar bar;
-
-  Future<void> _play(BuildContext context, TakeClip clip) async {
-    try {
-      await take.replay(clip);
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('这个片段暂时无法播放，请重试。')));
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +111,7 @@ class _BarReplay extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: const ValueKey('bar-replay'),
-              onTap: active ? take.stop : () => _play(context, clip),
+              onTap: () => _playClip(context, take, clip),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -189,6 +198,10 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
   final _counts = <_Filter, int>{};
   int _withFeedback = 0;
   final _detail = GlobalKey();
+  final _replayTarget = GlobalKey();
+  int? _playing, _focus;
+  TakeClip? _activeClip;
+  bool _syncTrace = false;
   late List<_Bar> _shown;
   _Filter _filter = _Filter.all;
   int _current = 0;
@@ -230,11 +243,76 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
         _current = _bars.length - 1;
       }
     }
+    widget.take?.position.addListener(_follow);
+    _follow();
+  }
+
+  @override
+  void dispose() {
+    widget.take?.position.removeListener(_follow);
+    super.dispose();
+  }
+
+  void _follow() {
+    if (!mounted || _bars.isEmpty) return;
+    final take = widget.take;
+    final position = take?.position.value;
+    final cursor = take?.cursorAt(position);
+    final next =
+        cursor != null &&
+            cursor.index >= _report.startIndex &&
+            cursor.index <= _report.endIndex
+        ? cursor.index
+        : null;
+    final sync = cursor?.syncTrace ?? false;
+    // The trace painter handles movement within a note. Rebuild the score
+    // only when the actual recorded visit moves to a different note or bar.
+    if (next == _playing &&
+        sync == _syncTrace &&
+        _activeClip == position?.clip) {
+      return;
+    }
+    final changedBar =
+        next != null && (next < _selected.start || next > _selected.end);
+    final reveal = _playing == null || changedBar;
+    setState(() {
+      _playing = next;
+      _activeClip = position?.clip;
+      _syncTrace = sync;
+      if (next == null) return;
+      _focus = next;
+      if (changedBar) {
+        _filter = _Filter.all;
+        _shown = _bars;
+        int low = 0, high = _bars.length - 1;
+        while (low < high) {
+          final mid = (low + high) ~/ 2;
+          if (_bars[mid].end < next) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+        _current = low;
+      }
+    });
+    if (next != null && reveal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _replayTarget.currentContext;
+        if (mounted &&
+            _playing != null &&
+            target != null &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Scrollable.ensureVisible(target);
+        }
+      });
+    }
   }
 
   void _stopClip() {
     final take = widget.take;
-    if (take?.position.value?.clip != null) take?.stop();
+    if (take?.position.value != null) take?.stop();
+    _focus = null;
   }
 
   void _page(int index) {
@@ -416,6 +494,87 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
     ],
   );
 
+  void _replayNote(PracticeTake take, int index) {
+    final rest = _report.score.allNotes[index].isRest;
+    final clip = rest ? null : take.clip(index, index);
+    if (clip == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(rest ? '休止符不单独回听。' : '这个音没有足够的录音可回听。'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+    _playClip(context, take, clip);
+  }
+
+  Widget _replaySheet(PracticeTake take, _Bar b) {
+    final active = _playing;
+    final focus = _focus ?? b.start;
+    final notes = _report.score.allNotes;
+    // A bar can have individually playable earlier notes even when the
+    // latest visit ended too soon to play that bar as one continuous clip.
+    if (active == null && take.clip(b.start, b.end) == null) {
+      bool any = false;
+      for (int i = b.start; i <= b.end; i++) {
+        if (!notes[i].isRest && take.clip(i, i) != null) {
+          any = true;
+          break;
+        }
+      }
+      if (!any) return const SizedBox.shrink();
+    }
+    return Container(
+      key: _replayTarget,
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Text(
+              active == null
+                  ? '第 ${b.number} 小节 · 点乐谱回听单音'
+                  : '第 ${b.number} 小节 · 正在回听 ${notes[active].displayName}',
+              style: const TextStyle(
+                color: _ink,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          SizedBox(
+            height: MediaQuery.sizeOf(context).height < 650 ? 132 : 160,
+            child: SheetMusicWidget(
+              key: const ValueKey('review-sheet'),
+              score: _report.score,
+              activeNoteIndex: focus,
+              rangeStart: b.start,
+              rangeEnd: b.end,
+              onNoteTapped: (i) => _replayNote(take, i),
+            ),
+          ),
+          if (active != null && !_syncTrace && _report.trace[active] != null)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(
+                '较早或不完整的录音，未同步音准轨迹。',
+                style: TextStyle(color: Color(0xff52665d), fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _overview() {
     final b = _selected;
     return Column(
@@ -541,14 +700,17 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
               ),
               if (b.unknown > 0)
                 const Text(
-                  '跳过、未拉完或未识别的音不标为错误。',
+                  '跳过、未奏完或未识别的音不标为错误。',
                   style: TextStyle(fontSize: 13, color: Color(0xff596762)),
                 ),
             ],
           ],
         ),
         const SizedBox(height: 10),
-        if (widget.take case final take?) _BarReplay(take: take, bar: b),
+        if (widget.take case final take?) ...[
+          _BarReplay(take: take, bar: b),
+          _replaySheet(take, b),
+        ],
         if (!widget.guided && _report.trace.isNotEmpty)
           PitchTraceChart(
             key: ValueKey(b.start),
@@ -557,6 +719,8 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
             end: b.end,
             current: _report.trace,
             previous: _report.previousTrace,
+            take: widget.take,
+            activeIndex: _syncTrace ? _playing : null,
           ),
       ],
     );
@@ -567,6 +731,8 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
     final result = _report.results[i - _report.startIndex];
     final issue = _issues[i];
     final beat = _selected.measure.beatNumberAt(n.startBeat);
+    final take = widget.take;
+    final clip = n.isRest ? null : take?.clip(i, i);
     final matches = result.status == PitchStatus.inTune;
     final position = issue?.location ?? '第 $beat 拍';
     final text = n.isRest
@@ -589,7 +755,7 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '$position · ${n.displayName}${n.tiedFromPrevious ? '（延音）' : ''}${n.tupletIndex != null ? ' · ${n.tupletLabel} ${n.tupletIndex! + 1}/${n.tupletSize}' : ''}',
+            '$position · ${n.displayName}${n.tiedFromPrevious ? '（延音）' : ''}${n.tupletIndex != null ? ' · ${n.tupletLabel} ${n.tupletIndex! + 1}/${n.tupletCount}' : ''}',
             style: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
           ),
           if (!n.isRest) ...[
@@ -610,6 +776,23 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
             const SizedBox(height: 5),
             Text(issue.tip, style: const TextStyle(height: 1.5)),
           ],
+          if (take != null && clip != null)
+            TextButton.icon(
+              key: ValueKey('replay-note-$i'),
+              onPressed: () => _replayNote(take, i),
+              icon: Icon(
+                _activeClip == clip
+                    ? Icons.stop_circle_outlined
+                    : Icons.play_circle_outline,
+              ),
+              label: Text(
+                _activeClip == clip
+                    ? '停止单音'
+                    : clip.partial
+                    ? '回听单音片段'
+                    : '回听单音',
+              ),
+            ),
         ],
       ),
     );

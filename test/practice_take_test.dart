@@ -15,6 +15,54 @@ int _value(Uint8List wav, int i) =>
     ByteData.sublistView(wav).getInt16(44 + i * 2, Endian.little);
 
 void main() {
+  test(
+    'playhead follows actual frames within a clip and its last boundary',
+    () {
+      final take = PracticeTake()
+        ..add(_tone(4410, 90), noteIndex: 6)
+        ..add(_tone(2205, 120), noteIndex: 7)
+        ..add(_tone(15435, 120), noteIndex: 7)
+        ..add(_tone(8820, 190), noteIndex: 8)
+        ..add(_tone(4410, 140), noteIndex: 9);
+      final cut = take.clip(7, 8)!;
+      TakeCursor? at(int ms, [TakeClip? clip]) =>
+          take.cursorAt((clip: clip, elapsed: Duration(milliseconds: ms)));
+      expect(take.cursorAt(null), isNull);
+      expect(at(-1), isNull);
+      expect(at(0), (index: 6, progress: 0.0, syncTrace: true));
+      expect(at(100), (index: 7, progress: 0.0, syncTrace: true));
+      expect(at(300), (index: 7, progress: .5, syncTrace: true));
+      expect(at(300), at(200, cut));
+      expect(at(400, cut), (index: 8, progress: 0.0, syncTrace: true));
+      expect(at(600, cut), (index: 8, progress: 1.0, syncTrace: true));
+      expect(at(615, cut), at(600, cut));
+      expect(at(700), (index: 9, progress: 0.0, syncTrace: true));
+      take.clear();
+      take.add(_tone(44100, 70), noteIndex: 7);
+      expect(at(0, cut), isNull);
+      expect(at(0)!.index, 7);
+    },
+  );
+
+  test('earlier visits and interruptions never borrow a later trace', () {
+    final take = PracticeTake()
+      ..add(_tone(4410, 100), noteIndex: 8)
+      ..add(_tone(4410, 120), noteIndex: 9)
+      ..interrupt()
+      ..add(_tone(4410, 160), noteIndex: 8)
+      ..add(_tone(4410, 100), noteIndex: 10);
+    TakeCursor at(int ms) =>
+        take.cursorAt((clip: null, elapsed: Duration(milliseconds: ms)))!;
+    expect(at(50), (index: 8, progress: .5, syncTrace: false));
+    expect(at(150), (index: 9, progress: .5, syncTrace: false));
+    expect(at(250), (index: 8, progress: .5, syncTrace: true));
+    expect(at(350), (index: 10, progress: .5, syncTrace: true));
+    expect(take.clip(8, 8)!.from, 17640);
+    expect(take.clip(8, 10)!.from, 26460);
+    take.interrupt();
+    expect(at(350).syncTrace, isFalse);
+  });
+
   test('a selection uses actual sample counts, including across PCM pages', () {
     final take = PracticeTake();
     take.add(_tone(31000, -300), noteIndex: 9);
@@ -95,6 +143,20 @@ void main() {
       expect(part.duration, const Duration(milliseconds: 100));
       expect(_value(take.wav(part), 300), 133);
       expect(take.clip(3, 3), isNull);
+      expect(
+        take.cursorAt((clip: part, elapsed: const Duration(milliseconds: 50))),
+        (index: 2, progress: .5, syncTrace: false),
+      );
+      expect(take.clip(1, 1), isNotNull);
+      take.interrupt();
+      take.add(_tone(4410, 222), noteIndex: 1);
+      expect(take.clip(1, 1), isNull);
+      expect(take.clip(1, 2)!.from, part.from);
+      expect(take.cursorAt((clip: null, elapsed: Duration.zero)), (
+        index: 1,
+        progress: 0.0,
+        syncTrace: false,
+      ));
       take.clear();
       expect(take.atLimit, isFalse);
       expect(take.clip(2, 2), isNull);

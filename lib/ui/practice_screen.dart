@@ -16,6 +16,9 @@ import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
+import '../core/instruments/instrument.dart';
+import '../theory/theory_screen.dart';
+import 'instrument_map.dart';
 import 'audio_page.dart';
 import 'fingerboard_widget.dart';
 import 'phrase_picker.dart';
@@ -64,6 +67,12 @@ class _PracticeScreenState extends State<PracticeScreen>
     with AudioPage<PracticeScreen> {
   late final MusicalScore score = widget.initialScore;
   late final List<ScoreNote> notes = score.allNotes;
+  Instrument get kind => score.instrument;
+  bool get keys => kind.isKeyboard;
+  late final _history = PracticeHistoryManager.forInstrument(kind);
+  late final _lesson = _history.lessonFor(score.id);
+  String get _boardTitle =>
+      keys ? (board ? '收起键盘' : '查看键盘') : (board ? '收起指板' : '查看指板');
   late final Map<int, ScoreMeasure> bars = {
     for (final m in score.measures) m.number: m,
   };
@@ -93,8 +102,13 @@ class _PracticeScreenState extends State<PracticeScreen>
   PracticeOptions? _returnOptions;
   PracticeDrill? _drill;
   late final _piano = PianoArrangement(score);
-  List<PianoNote> get piano =>
-      wait ? const [] : _piano.notes(options.piano.style, options.piano.track);
+  List<PianoNote> get piano => wait
+      ? const []
+      : _piano.notes(
+          options.piano.style,
+          options.piano.track,
+          options.piano.changes,
+        );
   TempoFollower? _follower;
   double _rate = 1, _attackRate = 1;
   bool _changingRate = false;
@@ -259,7 +273,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         end: options.end,
         loop: options.loop,
         waitForPitch: wait,
-      ).save();
+      ).save(instrument: kind);
     }
   }
 
@@ -420,6 +434,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         durationMs / ((_attackRate + _rate) / 2),
         wait: wait,
         complete: complete,
+        keyboard: keys,
       );
     }
   }
@@ -645,7 +660,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       final now = DateTime.now();
       final elapsedMs = watch.elapsedMilliseconds + partialMs;
       partialMs = elapsedMs % 1000;
-      PracticeHistoryManager().addRecord(
+      _history.addRecord(
         PracticeRecord(
           id: 'rec_${now.microsecondsSinceEpoch}',
           scoreId: score.id,
@@ -748,7 +763,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   void _selectPhrase(PracticePhrase? phrase) {
     final start = phrase?.start ?? 0;
     final end = phrase?.end ?? notes.length - 1;
-    PracticeHistoryManager().choosePhrase(score.id, phrase);
+    _history.choosePhrase(score.id, phrase);
     if (_returnReport == null && options.start == start && options.end == end) {
       return;
     }
@@ -884,7 +899,7 @@ class _PracticeScreenState extends State<PracticeScreen>
           ),
         if (!wide)
           IconButton(
-            tooltip: board ? '收起指板' : '查看指板',
+            tooltip: _boardTitle,
             onPressed: () => setState(() => board = !board),
             icon: Icon(board ? Icons.back_hand : Icons.back_hand_outlined),
           ),
@@ -1021,19 +1036,36 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   Widget _target() {
     final f = target.recommendedFingering;
-    final stroke = switch (_marks?[index]) {
-      BowMark.down => '建议下弓',
-      BowMark.up => '建议上弓',
-      BowMark.carry => '连弓 · 不换向',
-      BowMark.rest => '停弓',
-      null when target.tiedFromPrevious && index > options.start => '延音 · 保持琴声',
-      null when target.tupletIndex != null =>
-        '${target.tupletLabel} · ${target.tupletIndex! + 1}/${target.tupletSize}',
-      null => score.keySignature,
-    };
-    final location = f == null
+    final ex = target.expression;
+    final marks = [
+      if (ex.dynamicMark != null) ex.dynamicMark!,
+      if (ex.hairpin != 0) ex.hairpin > 0 ? '渐强' : '渐弱',
+      if (ex.slurFromPrevious || ex.slurToNext) keys ? '连奏' : '连弓',
+      if (ex.staccato) '断奏',
+      if (ex.velocity != null) '力度 ${ex.velocity}',
+    ];
+    final stroke = marks.isNotEmpty
+        ? marks.join(' · ')
+        : switch (_marks?[index]) {
+            BowMark.down => '建议下弓',
+            BowMark.up => '建议上弓',
+            BowMark.carry => '连弓 · 不换向',
+            BowMark.rest => '停弓',
+            null when target.tiedFromPrevious && index > options.start =>
+              '延音 · 保持琴声',
+            null when target.tupletIndex != null =>
+              '${target.tupletLabel} · ${target.tupletIndex! + 1}/${target.tupletCount}',
+            null => score.keySignature,
+          };
+    final location = kind != Instrument.cello && !target.isRest
+        ? _lesson?.fingering(target.midi) ?? kind.guide(target.midi)
+        : f == null
         ? (target.isRest ? '按谱休止' : '对照乐谱')
-        : '${stringName(f.string.name)} · ${f.finger.number == 0 ? '空弦' : f.finger.label.split(' ').first}';
+        : '${stringName(f.string.name)} · ${f.finger.number == 0
+              ? '空弦'
+              : f.finger.number < 0
+              ? '拇指'
+              : f.finger.label.split(' ').first}';
     return Row(
       children: [
         Flexible(
@@ -1053,7 +1085,7 @@ class _PracticeScreenState extends State<PracticeScreen>
             onPressed: () {
               if (busy && !wait) _pause();
               if (live && wait) take.interrupt();
-              preview(target.midi);
+              preview(target.midi, instrument: kind);
             },
             icon: const Icon(Icons.volume_up_outlined),
           ),
@@ -1097,30 +1129,37 @@ class _PracticeScreenState extends State<PracticeScreen>
         (target.startBeat - measure.startBeat + measure.pickupOffset) %
                     measure.beatStep >
                 1e-7
-            ? '弱拍起弓，听最后一拍的细分'
-            : '从第 $beatNumber 拍起弓',
+            ? (keys ? '弱拍进入，听最后一拍的细分' : '弱拍起弓，听最后一拍的细分')
+            : (keys ? '从第 $beatNumber 拍落键' : '从第 $beatNumber 拍起弓'),
       ),
       _Phase.paused => ('已暂停', '继续时从当前音开始'),
-      _Phase.demoEnded => ('示范结束', '跟练会开启麦克风。逐音练拉准后前进，跟节拍有四拍预备。'),
+      _Phase.demoEnded => ('示范结束', '跟练会开启麦克风。逐音练达标后前进，跟节拍有四拍预备。'),
       _Phase.ready when playerError != null => ('播放中断', playerError!),
       _Phase.ready when demo => (
         '听示范',
         '${options.expressive ? "自然演奏" : "平稳示范"}${options.piano.enabled ? " · ${options.piano.label}" : ""} · 不开启麦克风',
       ),
-      _Phase.ready when wait => ('逐音练', '拉准后前进，同音之间稍停顿'),
+      _Phase.ready when wait => ('逐音练', '${keys ? "弹" : "拉"}准后前进，同音之间稍停顿'),
       _Phase.ready => (
         '准备跟练',
-        '四拍预备 · ${options.track.output(options.piano.enabled)}${adaptive ? " · 智能跟速" : ""}${_offset > 0 ? " · ${LatencySettings.instance.active.label}补偿 $_offset ms" : ""}',
+        '四拍预备 · ${options.track.output(options.piano.enabled, kind)}${adaptive ? " · 智能跟速" : ""}${_offset > 0 ? " · ${LatencySettings.instance.active.label}补偿 $_offset ms" : ""}',
       ),
       _Phase.playing when demo => ('示范播放中', '听音高，跟着光标读谱'),
       _Phase.playing when target.isRest => ('休止', '准备下一个音'),
       _Phase.playing when wait && evidence.waitingForRelease => (
-        '再拉一次',
-        '短暂停弓后重新起音',
+        keys ? '再弹一次' : '再拉一次',
+        keys ? '先松键，再重新落键' : '短暂停弓后重新起音',
       ),
       _Phase.playing when cents != null => (
         pitchLabel(cents),
-        pitchHint(cents, open: target.recommendedFingering?.finger.number == 0),
+        keys
+            ? (warning ? '核对琴键位置和音名，留意相邻半音' : '保持节拍，再准备下个音')
+            : pitchHint(
+                cents,
+                open:
+                    target.recommendedFingering?.finger.number == 0 ||
+                    kind.openStrings.contains(target.midi),
+              ),
       ),
       _Phase.playing => ('等待琴声', options.replay ? '正在拾音 · 已开启回听' : '正在拾音'),
     };
@@ -1175,7 +1214,9 @@ class _PracticeScreenState extends State<PracticeScreen>
                     },
                     icon: const Icon(Icons.mic_none_rounded),
                     label: Text(
-                      next == PracticeMode.waitForPitch ? '逐音跟拉' : '开始跟节拍',
+                      next == PracticeMode.waitForPitch
+                          ? (keys ? '逐音跟弹' : '逐音跟拉')
+                          : '开始跟节拍',
                     ),
                   ),
               ],
@@ -1185,12 +1226,19 @@ class _PracticeScreenState extends State<PracticeScreen>
     );
   }
 
-  Widget _board() => CelloFingerboardWidget(
-    targetMidi: target.isRest ? null : target.midi,
-    targetFingering: target.recommendedFingering,
-    currentDetectedNote: heard,
-    showHandFrame: options.hand,
-  );
+  Widget _board() => kind != Instrument.cello
+      ? InstrumentMap(
+          kind: kind,
+          midi: target.isRest ? null : target.midi,
+          writtenName: target.isRest ? null : target.displayName,
+          onPlay: busy ? null : (midi) => preview(midi, instrument: kind),
+        )
+      : CelloFingerboardWidget(
+          targetMidi: target.isRest ? null : target.midi,
+          targetFingering: target.recommendedFingering,
+          currentDetectedNote: heard,
+          showHandFrame: options.hand,
+        );
 
   Widget _controls() {
     final label = busy
@@ -1218,7 +1266,7 @@ class _PracticeScreenState extends State<PracticeScreen>
                 wait
                     ? '设置'
                     : adaptive && (live ? _follower != null : true)
-                    ? '跟速 ${(currentBpm * _rate).round()} BPM'
+                    ? '${live && !_follower!.tracking(index) ? "等换音" : "跟速"} ${(currentBpm * _rate).round()} BPM'
                     : '${tempoLabel(currentBpm)} BPM',
               ),
             ),
@@ -1292,7 +1340,7 @@ class _PracticeScreenState extends State<PracticeScreen>
                                         icon: const Icon(
                                           Icons.back_hand_outlined,
                                         ),
-                                        label: Text(board ? '收起指板' : '查看指板'),
+                                        label: Text(_boardTitle),
                                       ),
                                       if (board) _board(),
                                     ],
@@ -1338,7 +1386,7 @@ class _PracticeScreenState extends State<PracticeScreen>
                                 height: inline ? 162 : 185,
                                 child: _board(),
                               ),
-                            ] else if (tall) ...[
+                            ] else if (tall || _lesson != null) ...[
                               const SizedBox(height: 18),
                               Text(
                                 '练习重点',
@@ -1355,6 +1403,29 @@ class _PracticeScreenState extends State<PracticeScreen>
                                     score.teachingFocus,
                                 style: const TextStyle(height: 1.55),
                               ),
+                              if (!busy)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: () {
+                                      releaseAudio();
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => TheoryScreen(
+                                            initialStage:
+                                                _lesson?.theory ??
+                                                (target.tupletIndex != null
+                                                    ? 2
+                                                    : 1),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.school_outlined),
+                                    label: const Text('学习相关乐理'),
+                                  ),
+                                ),
                             ],
                           ],
                         );
