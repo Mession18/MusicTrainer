@@ -125,7 +125,20 @@ class CelloVoice {
     this._vibratoHz,
   );
 
-  void mix(Float32List output, int offset) {
+  // Complementary halves of a constant-power crossfade. The two sampled
+  // pitches are uncorrelated. A pair of ordinary Hann fades would lose
+  // half the power at the middle, sounding like a fresh bow on every note.
+  static double _carry(int position, int length) {
+    final x = position / math.max(1, length - 1);
+    return math.sin(.5 * math.pi * x * x * (3 - 2 * x));
+  }
+
+  void mix(
+    Float32List output,
+    int offset, {
+    bool carryIn = false,
+    bool carryOut = false,
+  }) {
     final pcm = _take.pcm;
     final loop = _take.loop;
     final color = (_brightness - .6).clamp(-.5, .5);
@@ -148,10 +161,14 @@ class CelloVoice {
       final remaining = _frames - 1 - _frame;
       double level = _gain;
       if (_frame < _attack) {
-        level *= .5 - .5 * math.cos(math.pi * _frame / _attack);
+        level *= carryIn
+            ? _carry(_frame, _attack)
+            : .5 - .5 * math.cos(math.pi * _frame / _attack);
       }
       if (remaining < _release) {
-        level *= .5 - .5 * math.cos(math.pi * remaining / _release);
+        level *= carryOut
+            ? _carry(remaining, _release)
+            : .5 - .5 * math.cos(math.pi * remaining / _release);
       }
       if (_swell) {
         level *= .91 + .14 * math.sin(math.pi * _frame / _frames);

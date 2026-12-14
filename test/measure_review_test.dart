@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'package:cello_practice/core/audio/practice_take.dart';
+import 'package:cello_practice/core/score/pitch_trace.dart';
 import 'package:cello_practice/core/score/note_evidence.dart';
 import 'package:cello_practice/core/score/practice_diagnostic_engine.dart';
 import 'package:cello_practice/core/score/score_model.dart';
@@ -91,6 +94,7 @@ Future<List<String>> _open(
   WidgetTester tester,
   PracticeDiagnosticReport report, {
   bool recorded = false,
+  PracticeTake? take,
   bool returnToPhrase = false,
 }) async {
   final events = <String>[];
@@ -108,7 +112,10 @@ Future<List<String>> _open(
               onReturnToPhrase: returnToPhrase
                   ? () => events.add('return')
                   : null,
-              onReplay: recorded ? () async => events.add('play') : null,
+              take: take,
+              onReplay: recorded
+                  ? () async => events.add('play')
+                  : take?.replay,
               onStopReplay: () => events.add('stop'),
             ),
             child: const Text('打开'),
@@ -123,7 +130,114 @@ Future<List<String>> _open(
   return events;
 }
 
+class _MemoryTake extends PracticeTake {
+  final requests = <TakeClip?>[];
+
+  @override
+  Future<void> replay([TakeClip? clip]) async {
+    requests.add(clip);
+    position.value = (clip: clip, elapsed: const Duration(milliseconds: 55));
+  }
+}
+
 void main() {
+  testWidgets(
+    'selected bar controls use the current clip, stop on navigation and respect missing audio',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final score = _score(3);
+      final take = _MemoryTake()
+        ..add(Uint8List(8820), noteIndex: 0)
+        ..add(Uint8List(8820), noteIndex: 1)
+        ..add(Uint8List(17640), noteIndex: 2)
+        ..interrupt();
+      await _open(tester, _analyze(score), take: take);
+      final control = find.byKey(const ValueKey('bar-replay'));
+      await _press(tester, control);
+      expect(find.text('停止回听'), findsOneWidget);
+      expect(take.requests.single, take.clip(0, 1));
+      await _press(tester, _bar(2));
+      expect(take.position.value, isNull);
+      expect(find.textContaining('片段 · '), findsOneWidget);
+      await _press(tester, control);
+      expect(take.requests.last, take.clip(2, 3));
+      await _press(tester, control);
+      expect(take.position.value, isNull);
+      await _press(tester, _bar(3));
+      expect(control, findsNothing);
+      expect(find.textContaining('没有足够的录音'), findsOneWidget);
+      await _press(tester, _bar(1));
+      await _press(tester, control);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(take.position.value, isNull);
+    },
+  );
+
+  testWidgets(
+    'a slower retest aligns the same excerpt without needing a recording',
+    (tester) async {
+      final score = _score(3);
+      final builder = PitchTraceBuilder();
+      PracticeDiagnosticReport analyze(
+        int start,
+        int end,
+        double cents, {
+        PracticeDiagnosticReport? previous,
+        bool guided = false,
+        bool adaptive = false,
+      }) {
+        score.resetAllEvaluations();
+        builder.clear();
+        for (int i = start; i <= end; i++) {
+          _play(score.allNotes[i], cents: cents);
+          for (int j = 0; j < (previous == null ? 44 : 58); j++) {
+            builder.add(i, cents);
+          }
+        }
+        return PracticeDiagnosticEngine.analyze(
+          score,
+          inTuneCount: 0,
+          sharpCount: 0,
+          flatCount: 0,
+          missedCount: 0,
+          waitForPitch: guided,
+          adaptive: adaptive,
+          startIndex: start,
+          endIndex: end,
+          tempoBpm: previous == null ? 84 : 63,
+          previous: previous,
+          trace: builder.snapshot(),
+        );
+      }
+
+      final first = analyze(0, 5, 27);
+      final second = analyze(2, 3, 4, previous: first);
+      expect(second.previousTrace?[2], hasLength(44));
+      expect(second.trace[2], hasLength(58));
+      expect(analyze(0, 1, 4, previous: second).previousTrace, isNull);
+      expect(
+        analyze(2, 3, 4, previous: first, adaptive: true).previousTrace,
+        isNull,
+      );
+      expect(
+        analyze(2, 3, 4, previous: first, guided: true).trace.isEmpty,
+        isTrue,
+      );
+      score.resetAllEvaluations();
+      await _open(tester, second);
+      expect(find.text('音准轨迹'), findsOneWidget);
+      expect(find.textContaining('上轮 +27'), findsOneWidget);
+      expect(find.textContaining('本轮 +4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('bar-replay')), findsNothing);
+    },
+  );
+
   for (final size in [const Size(320, 568), const Size(568, 320)]) {
     testWidgets('filter and loop a clipped original bar at $size', (
       tester,

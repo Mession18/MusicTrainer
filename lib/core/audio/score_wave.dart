@@ -80,8 +80,10 @@ class ScoreWave {
     final bowPlan = expressive && includeMelody
         ? PhrasePlan.forScore(score)
         : null;
+    final phraseEnds = bowPlan?.phrases.map((p) => p.end).toSet();
     final events = <_Sound>[];
-    final phrases = <(int, int)>[];
+    final contours = <_Contour>[];
+    final sounding = <(int, int)>[];
     // Limit the rendered PCM itself. UI position callbacks can arrive a
     // frame late, so seeking alone lets the first attack after B leak out.
     final notes = score.allNotes.sublist(
@@ -101,7 +103,8 @@ class ScoreWave {
     int end = 0;
     if (includeMelody && cello == null) throw ArgumentError('缺少大提琴音源');
     int fadeIn = 0;
-    int? phraseStart;
+    int? soundStart;
+    _Contour? contour;
     bool connected = false;
     final downbeats = {
       for (final m in score.measures)
@@ -130,15 +133,30 @@ class ScoreWave {
       if (!includeMelody || n.isRest || n.midi <= 0) continue;
       final next = i + 1 < notes.length ? notes[i + 1] : null;
       final joins =
-          next != null && !next.isRest && sample(next.startBeat) == stop;
+          next != null &&
+          !next.isRest &&
+          next.midi > 0 &&
+          sample(next.startBeat) == stop;
       final nextFrames = joins
           ? sample(next.startBeat + next.durationBeats) - stop
           : 0;
       final same = joins && next.midi == n.midi;
-      phraseStart ??= start;
-      if (!joins) {
-        phrases.add((phraseStart, stop));
-        phraseStart = null;
+      if (expressive) {
+        // A written phrase can turn into the next without a rest. Shape
+        // their dynamics separately while keeping the room ringing.
+        soundStart ??= start;
+        contour ??= _Contour(start, n.measureNumber);
+        contour.add(n.midi, start, stop);
+        if (!joins ||
+            (phraseEnds?.contains(startIndex + i) ??
+                next.measureNumber - contour.firstBar >= 4)) {
+          contours.add(contour);
+          contour = null;
+        }
+        if (!joins) {
+          sounding.add((soundStart, stop));
+          soundStart = null;
+        }
       }
       final duration = stop - start;
       final slur =
@@ -150,21 +168,21 @@ class ScoreWave {
               : next.measureNumber == n.measureNumber &&
                     duration > sampleRate * .30 &&
                     nextFrames > sampleRate * .30);
-      // A new bow has a shorter overlap than a slur. Limit each overlap
-      // on both sides, so a short following note still has a clear attack.
+      // A stopped string changes pitch promptly under the left hand.
+      // Crossing to another string leaves a little more resonance.
+      final string = n.recommendedFingering?.string;
+      final sameString =
+          slur && string != null && string == next.recommendedFingering?.string;
+      final overlapSeconds = switch ((same, slur, expressive)) {
+        (true, _, _) => .011,
+        (_, true, _) => sameString ? .028 : .044,
+        (_, _, true) => .022,
+        _ => .033,
+      };
+      // Limit both sides so a quick group still articulates on the beat.
       final tail = joins
           ? math.min(
-              (sampleRate *
-                      (same
-                          ? .011
-                          : slur
-                          ? .078
-                          : bowPlan != null
-                          ? .022
-                          : expressive
-                          ? .052
-                          : .033))
-                  .round(),
+              (sampleRate * overlapSeconds).round(),
               math.min(duration ~/ 4, nextFrames ~/ 4),
             )
           : 0;
@@ -182,9 +200,7 @@ class ScoreWave {
               (sampleRate * (short ? .025 : .125)).round(),
             );
       final accented = n.startBeat == downbeats[n.measureNumber];
-      final dynamics = expressive
-          ? (accented ? 1.04 : .94) + .07 * math.sin(attackIndex * 1.18)
-          : 1.0;
+      final dynamics = expressive && accented && !connected ? 1.05 : 1.0;
       final finger = n.recommendedFingering?.finger.number;
       final open = finger == null
           ? const {36, 43, 50, 57}.contains(n.midi)
@@ -197,16 +213,26 @@ class ScoreWave {
         attack: attack,
         release: release,
         gain: volume * dynamics,
-        short: short && !connected,
+        // A quick first note in a slur still needs a sustained bow. Some
+        // staccato takes naturally die away before the next finger lands.
+        short: short && !connected && !slur,
         legato: connected,
         reattack:
             attackIndex > 0 &&
             fadeIn > 0 &&
             notes[attackIndex - 1].midi == n.midi,
         vibrato: expressive && !open,
-        swell: expressive && !short,
+        swell: expressive && !short && !connected && !slur,
       );
-      events.add(_Sound(start: start, end: stop + tail, voice: voice));
+      events.add(
+        _Sound(
+          start: start,
+          end: stop + tail,
+          voice: voice,
+          carryIn: connected,
+          carryOut: slur,
+        ),
+      );
       connected = slur;
       fadeIn = same ? (tail * .78).round() : tail;
     }
@@ -258,7 +284,7 @@ class ScoreWave {
     yield waveHeader(samples * repeats, sampleRate);
 
     events.sort((a, b) => a.start.compareTo(b.start));
-    final room = expressive && includeMelody ? _Room(sampleRate) : null;
+    final room = contours.isEmpty ? null : _Room(sampleRate, contours);
     int phrase = 0;
     const block = 16384;
     int first = 0;
@@ -279,9 +305,10 @@ class ScoreWave {
         }
         if (room != null) {
           // Leave written silences and the metronome completely dry.
-          while (phrase < phrases.length && phrases[phrase].$1 < base + count) {
-            final (start, stop) = phrases[phrase];
-            room.apply(mix, math.max(0, start - base), stop - base);
+          while (phrase < sounding.length &&
+              sounding[phrase].$1 < base + count) {
+            final (start, stop) = sounding[phrase];
+            room.apply(mix, base, math.max(0, start - base), stop - base);
             if (stop > base + count) break;
             room.reset();
             phrase++;
@@ -318,16 +345,52 @@ class ScoreWave {
   }
 }
 
+/// One continuous rise and fall in score time, independent of note density.
+/// Lean towards the high point of the melody, weighting repeated summits
+/// by their sounding duration. Leave room for the opening and the cadence.
+class _Contour {
+  final int start, firstBar;
+  int end = 0, _highest = 0, _weight = 0;
+  double _moment = 0;
+  _Contour(this.start, this.firstBar);
+
+  void add(int midi, int at, int stop) {
+    end = stop;
+    if (midi < _highest) return;
+    if (midi > _highest) {
+      _highest = midi;
+      _weight = 0;
+      _moment = 0;
+    }
+    _weight += stop - at;
+    _moment += .5 * (at + stop) * (stop - at);
+  }
+
+  late final double _peak = (_moment / _weight).clamp(
+    start + .36 * (end - start),
+    start + .70 * (end - start),
+  );
+
+  double gain(int frame) {
+    final x = frame <= _peak
+        ? (frame - start) / (_peak - start)
+        : (end - frame) / (end - _peak);
+    return .76 + .42 * x * x * (3 - 2 * x);
+  }
+}
+
 /// A small, damped four-delay feedback network for close-miked samples.
 /// State continues across PCM blocks, but never crosses a rest or A–B cut.
 class _Room {
+  final List<_Contour> _contours;
+  int _current = 0;
   final List<Float64List> _lines;
   final _offset = Int32List(4);
   final _reflected = Float64List(4);
   final int _fade;
   double _warm = 0;
 
-  _Room(int rate)
+  _Room(int rate, this._contours)
     : _lines = [
         for (final ms in [23.3, 31.7, 43.1, 57.4])
           Float64List(math.max(1, (rate * ms / 1000).round())),
@@ -342,10 +405,15 @@ class _Room {
     _reflected.fillRange(0, 4, 0);
   }
 
-  void apply(Float32List mix, int first, int end) {
+  void apply(Float32List mix, int base, int first, int end) {
     final last = math.min(mix.length, end);
     for (int i = first; i < last; i++) {
-      final dry = mix[i];
+      final frame = base + i;
+      while (frame >= _contours[_current].end) {
+        _current++;
+      }
+      final gain = _contours[_current].gain(frame);
+      final dry = mix[i] * gain;
       _warm += .39 * (dry - _warm);
       double sum = 0;
       for (int j = 0; j < 4; j++) {
@@ -359,7 +427,10 @@ class _Room {
         _offset[j] = p + 1 == lane.length ? 0 : p + 1;
       }
       final tail = math.min(1.0, (end - 1 - i) / _fade);
-      mix[i] = .68 * dry + (.29 * _warm + .12 * sum) * tail;
+      // Subtly brighten the upper partials as the phrase grows, then
+      // soften them again. This affects only the cello, before piano/click.
+      final color = .36 * (gain - 1) * (dry - _warm);
+      mix[i] = .68 * dry + (.29 * _warm + .12 * sum + color) * tail;
     }
   }
 }
@@ -369,6 +440,8 @@ class _Sound {
     required this.start,
     required this.end,
     this.voice,
+    this.carryIn = false,
+    this.carryOut = false,
     this.omega = 0,
     this.gain = 0,
     this.attack = 0,
@@ -376,12 +449,18 @@ class _Sound {
   });
 
   final int start, end, attack, release;
+  final bool carryIn, carryOut;
   final double omega, gain;
   final CelloVoice? voice;
 
   void addTo(Float32List mix, int base) {
     if (voice != null) {
-      voice!.mix(mix, math.max(start - base, 0));
+      voice!.mix(
+        mix,
+        math.max(start - base, 0),
+        carryIn: carryIn,
+        carryOut: carryOut,
+      );
       return;
     }
     // Metronome stays independent of the sampled instrument.

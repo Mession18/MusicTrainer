@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/audio/practice_take.dart';
 import '../core/cello/cello_constants.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
@@ -19,6 +20,7 @@ class PracticeReportDialog extends StatefulWidget {
   final void Function(int, int)? onRetestRange;
   final Future<void> Function()? onReplay;
   final VoidCallback? onStopReplay;
+  final PracticeTake? take;
 
   const PracticeReportDialog({
     super.key,
@@ -32,6 +34,7 @@ class PracticeReportDialog extends StatefulWidget {
     this.onRetestRange,
     this.onReplay,
     this.onStopReplay,
+    this.take,
   });
 
   static Future<void> show(
@@ -46,6 +49,7 @@ class PracticeReportDialog extends StatefulWidget {
     void Function(int, int)? onRetestRange,
     Future<void> Function()? onReplay,
     VoidCallback? onStopReplay,
+    PracticeTake? take,
   }) {
     return showDialog<void>(
       context: context,
@@ -61,6 +65,7 @@ class PracticeReportDialog extends StatefulWidget {
         onRetestRange: onRetestRange,
         onReplay: onReplay,
         onStopReplay: onStopReplay,
+        take: take,
       ),
     );
   }
@@ -111,6 +116,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
           guided: _guided,
           onReplay: widget.onReplay == null ? null : _replay,
           onStopReplay: widget.onStopReplay,
+          take: widget.take,
           allowLoop:
               widget.onReturnToPhrase == null && widget.onPracticeRange != null,
           allowRetest:
@@ -118,6 +124,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
         ),
       ),
     );
+    widget.take?.stop();
     if (!mounted || _closed || choice == null) return;
     final practice = choice.loop
         ? widget.onPracticeRange
@@ -570,7 +577,28 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                               child: OutlinedButton.icon(
                                 onPressed: _reviewMeasures,
                                 icon: const Icon(Icons.view_week_outlined),
-                                label: const Text('小节复盘'),
+                                label: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text('小节复盘'),
+                                    if (r.trace.isNotEmpty ||
+                                        widget.take != null)
+                                      Text(
+                                        [
+                                          if (r.trace.isNotEmpty)
+                                            r.previousTrace?.isNotEmpty == true
+                                                ? '两轮音准对比'
+                                                : '音准轨迹',
+                                          if (widget.take != null) '分段回听',
+                                        ].join(' · '),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.normal,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                  ],
+                                ),
                                 style: OutlinedButton.styleFrom(
                                   minimumSize: const Size(0, 48),
                                 ),
@@ -721,6 +749,8 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                             if (r.previousPass case final before?)
                               _comparison(r, before),
                           ],
+                          if (widget.take?.atLimit == true)
+                            const Text('本轮录音已达 3 分钟上限，仅保留前 3 分钟。'),
                           if (widget.onReplay != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),

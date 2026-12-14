@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/audio/note_converter.dart';
+import '../core/audio/practice_take.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/score_model.dart';
+import 'pitch_trace_chart.dart';
 
 typedef MeasurePracticeChoice = ({int start, int end, bool loop});
 
@@ -54,10 +56,109 @@ class _Bar {
   }
 }
 
+class _BarReplay extends StatelessWidget {
+  const _BarReplay({required this.take, required this.bar});
+  final PracticeTake take;
+  final _Bar bar;
+
+  Future<void> _play(BuildContext context, TakeClip clip) async {
+    try {
+      await take.replay(clip);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('这个片段暂时无法播放，请重试。')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clip = take.clip(bar.start, bar.end);
+    if (clip == null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(
+          take.atLimit ? '此处没有录音，仅保留前 3 分钟。' : '这一小节没有足够的录音可回听。',
+          style: const TextStyle(color: Color(0xff52665d), fontSize: 13),
+        ),
+      );
+    }
+    final length = clip.duration.inMicroseconds;
+    final seconds = (length / 1e6).toStringAsFixed(1);
+    return ValueListenableBuilder<TakePosition?>(
+      valueListenable: take.position,
+      builder: (context, progress, _) {
+        final active = progress?.clip == clip;
+        final fraction = active
+            ? (progress!.elapsed.inMicroseconds / length).clamp(0.0, 1.0)
+            : 0.0;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: const Color(0xffe0efe7),
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('bar-replay'),
+              onTap: active ? take.stop : () => _play(context, clip),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          active
+                              ? Icons.stop_circle_rounded
+                              : Icons.play_circle_fill_rounded,
+                          color: _ink,
+                          size: 28,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            active ? '停止回听' : '回听第 ${bar.number} 小节',
+                            style: const TextStyle(
+                              color: _ink,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${clip.partial ? "片段 · " : ""}$seconds 秒',
+                          style: const TextStyle(color: _ink, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  LinearProgressIndicator(
+                    minHeight: 3,
+                    value: fraction,
+                    color: _green,
+                    backgroundColor: Colors.transparent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class MeasureReviewScreen extends StatefulWidget {
   final PracticeDiagnosticReport report;
   final bool guided, allowLoop, allowRetest;
   final VoidCallback? onReplay, onStopReplay;
+  final PracticeTake? take;
 
   const MeasureReviewScreen({
     super.key,
@@ -67,6 +168,7 @@ class MeasureReviewScreen extends StatefulWidget {
     required this.allowRetest,
     this.onReplay,
     this.onStopReplay,
+    this.take,
   });
 
   static bool available(PracticeDiagnosticReport report) =>
@@ -130,7 +232,18 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
     }
   }
 
+  void _stopClip() {
+    final take = widget.take;
+    if (take?.position.value?.clip != null) take?.stop();
+  }
+
+  void _page(int index) {
+    _stopClip();
+    setState(() => _current = index);
+  }
+
   void _applyFilter(_Filter filter) {
+    _stopClip();
     final old = _selected;
     setState(() {
       _filter = filter;
@@ -142,7 +255,7 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
   }
 
   void _select(int i) {
-    setState(() => _current = i);
+    _page(i);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _detail.currentContext;
       if (target != null && mounted) {
@@ -355,7 +468,7 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
                 icon: const Icon(Icons.chevron_left),
                 onPressed: _pageStart == 0
                     ? null
-                    : () => setState(() => _current = _pageStart - _pageSize),
+                    : () => _page(_pageStart - _pageSize),
               ),
               Expanded(
                 child: TextButton(
@@ -371,7 +484,7 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
                 icon: const Icon(Icons.chevron_right),
                 onPressed: _pageEnd == _shown.length
                     ? null
-                    : () => setState(() => _current = _pageEnd),
+                    : () => _page(_pageEnd),
               ),
             ],
           ),
@@ -435,6 +548,16 @@ class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
           ],
         ),
         const SizedBox(height: 10),
+        if (widget.take case final take?) _BarReplay(take: take, bar: b),
+        if (!widget.guided && _report.trace.isNotEmpty)
+          PitchTraceChart(
+            key: ValueKey(b.start),
+            score: _report.score,
+            start: b.start,
+            end: b.end,
+            current: _report.trace,
+            previous: _report.previousTrace,
+          ),
       ],
     );
   }

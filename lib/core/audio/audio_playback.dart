@@ -191,6 +191,27 @@ class PlaybackChannel {
     required double volume,
     int startMs = 0,
     bool loop = false,
+  }) => _play(
+    () async => DeviceFileSource((await getFile()).path),
+    volume: volume,
+    startMs: startMs,
+    loop: loop,
+  );
+
+  /// Practice recordings stay in memory. Defer copying the requested range
+  /// until this command owns the player and has not been superseded.
+  Future<bool> playBytes(Uint8List Function() wav) => _play(
+    () async => BytesSource(wav(), mimeType: 'audio/wav'),
+    volume: 1,
+    startMs: 0,
+    loop: false,
+  );
+
+  Future<bool> _play(
+    Future<Source> Function() getSource, {
+    required double volume,
+    required int startMs,
+    required bool loop,
   }) {
     if (_disposed) return Future.value(false);
     final version = ++_version;
@@ -202,16 +223,14 @@ class PlaybackChannel {
       if (version != _version) return;
       final player = _player ?? await _initialize();
       if (version != _version) return;
-      final file = await getFile();
+      final source = await getSource();
       if (version != _version) return;
       if (loop) {
         await player.setReleaseMode(ReleaseMode.loop);
         _looping = true;
         if (version != _version) return;
       }
-      await player
-          .setSource(DeviceFileSource(file.path))
-          .timeout(const Duration(seconds: 15));
+      await player.setSource(source).timeout(const Duration(seconds: 15));
       if (version != _version) return;
       if (startMs > 0) {
         await player

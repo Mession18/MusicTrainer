@@ -10,6 +10,7 @@ import '../core/score/note_evidence.dart';
 import '../core/score/phrase_plan.dart';
 import '../core/score/piano_arrangement.dart';
 import '../core/score/piano_part.dart';
+import '../core/score/pitch_trace.dart';
 import '../core/score/tempo_follower.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_diagnostic_engine.dart';
@@ -159,6 +160,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   final _aligned = AlignedScoreClock();
   int get _offset => (demo || wait) ? 0 : LatencySettings.instance.delayMs;
   final take = PracticeTake();
+  final _trace = PitchTraceBuilder();
   final points = <PitchTrajectoryPoint>[];
   final candles = <int, NotePitchCandle>{};
   NoteInfo? heard;
@@ -278,6 +280,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       ..stop()
       ..reset();
     score.resetAllEvaluations();
+    _trace.clear();
     points.clear();
     candles.clear();
     take.clear();
@@ -340,7 +343,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       final ok = await startMic(
         onPcm: (bytes) {
           if (live && _aligned.accepting && options.replay && !previewing) {
-            take.add(bytes);
+            take.add(bytes, noteIndex: index);
           }
         },
       );
@@ -370,6 +373,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     }
     _aligned.begin(_offset);
     if (!demo) {
+      _trace.restart(index);
       watch.start();
       _bookmark();
     }
@@ -410,6 +414,7 @@ class _PracticeScreenState extends State<PracticeScreen>
 
   void _finalizeNote({bool complete = true}) {
     if (!demo) {
+      if (!complete) take.interrupt();
       evidence.finish(
         target,
         durationMs / ((_attackRate + _rate) / 2),
@@ -422,6 +427,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   void _move(int i, {bool keepHeld = false}) {
     final old = target;
     index = i;
+    if (live) _trace.restart(i);
     _attackRate = _rate;
     beat = target.startBeat;
     evidence.reset(keepHeld: keepHeld && old.midi == target.midi);
@@ -512,6 +518,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     final value = note == null
         ? null
         : NoteConverter.evaluateAgainstTarget(note.frequency, target.midi);
+    if (!wait) _trace.add(index, value?.cents);
     final advance = evidence.add(target.midi, value?.cents, wait: wait);
     if (value != null && options.trajectory) {
       final progress = ((beat - target.startBeat) / target.durationBeats).clamp(
@@ -631,6 +638,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       adaptive: adaptive,
       tempoBpm: options.bpm,
       previous: _previousReport,
+      trace: _trace.snapshot(),
     );
     if (report.hasEvidence) {
       _previousReport = report;
@@ -700,6 +708,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         _reset();
         _start();
       },
+      take: recorded ? take : null,
       onReplay: recorded ? take.replay : null,
       onStopReplay: recorded ? take.stop : null,
     ).then((_) {
@@ -1043,6 +1052,7 @@ class _PracticeScreenState extends State<PracticeScreen>
             tooltip: '试听当前音',
             onPressed: () {
               if (busy && !wait) _pause();
+              if (live && wait) take.interrupt();
               preview(target.midi);
             },
             icon: const Icon(Icons.volume_up_outlined),

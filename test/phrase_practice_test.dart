@@ -60,6 +60,9 @@ void main() {
         ('rep_808', 2.0, 2.0),
         ('rep_bour', 1.0, 1.0),
         ('cp_spring', .5, .5),
+        ('study_1009a', 2.0, 1.0),
+        ('study_1009b', 2.0, 1.0),
+        ('cp_dance', 1.0, 1.0),
       ]) {
         final s = history.findScore(id)!;
         for (final p in PhrasePlan.forScore(s)!.phrases) {
@@ -88,7 +91,7 @@ void main() {
     },
   );
 
-  for (final (volume, count) in [(5, 13), (6, 18)]) {
+  for (final (volume, count) in [(5, 13), (6, 18), (7, 26)]) {
     test(
       'Book $volume plays every loop with the printed strokes and exact beat length',
       () {

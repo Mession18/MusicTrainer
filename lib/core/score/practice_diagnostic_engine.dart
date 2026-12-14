@@ -2,6 +2,7 @@ import '../audio/note_converter.dart';
 import '../cello/cello_constants.dart';
 import '../cello/position_exercises.dart';
 import 'phrase_plan.dart';
+import 'pitch_trace.dart';
 import 'score_model.dart';
 
 part 'practice_drill.dart';
@@ -121,6 +122,9 @@ class PracticeDiagnosticReport {
   final bool adaptive;
   final double tempoBpm;
   final PreviousPass? previousPass;
+  // Session-only pitch frames. Neither PCM nor a previous report is retained.
+  final PitchTrace trace;
+  final PitchTrace? previousTrace;
   // The player reuses ScoreNote objects. Copy values before it resets the
   // score, so a smaller review section can be compared with the same notes.
   final List<NoteResult> results;
@@ -154,6 +158,8 @@ class PracticeDiagnosticReport {
     this.adaptive = false,
     this.tempoBpm = 0,
     this.previousPass,
+    this.trace = const PitchTrace.empty(),
+    this.previousTrace,
     this.results = const [],
     this.timedCount = 0,
     this.lateCount = 0,
@@ -426,6 +432,7 @@ class PracticeDiagnosticEngine {
     bool adaptive = false,
     double? tempoBpm,
     PracticeDiagnosticReport? previous,
+    PitchTrace trace = const PitchTrace.empty(),
   }) {
     final notes = score.allNotes;
     final start = startIndex.clamp(0, notes.length);
@@ -652,6 +659,9 @@ class PracticeDiagnosticEngine {
     int mean(Iterable<int> values) => values.isEmpty
         ? 0
         : (values.reduce((a, b) => a + b) / values.length).round();
+    final before = results.any((r) => r.status != null)
+        ? _compare(previous, score, start, end, total, waitForPitch, adaptive)
+        : null;
     return PracticeDiagnosticReport(
       score: score,
       startIndex: start,
@@ -659,9 +669,9 @@ class PracticeDiagnosticEngine {
       tempoBpm: tempoBpm ?? score.tempoBpm,
       waitForPitch: waitForPitch,
       adaptive: adaptive,
-      previousPass: results.any((r) => r.status != null)
-          ? _compare(previous, score, start, end, total, waitForPitch, adaptive)
-          : null,
+      previousPass: before,
+      trace: waitForPitch ? const PitchTrace.empty() : trace,
+      previousTrace: before == null || waitForPitch ? null : previous?.trace,
       results: List.unmodifiable(results),
       noteIssues: waitForPitch ? const [] : issues,
       drills: waitForPitch

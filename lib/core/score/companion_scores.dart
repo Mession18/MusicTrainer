@@ -432,9 +432,10 @@ abstract final class CompanionScores {
       '布列舞步 · 一拍弱起',
       'C Major',
       94,
-      '把开头的两个短音带向小节线后的 C。数大拍时感受第一和第三拍，保留弱起的弹性。',
+      '用手轻拍第一拍和第三拍。上弓连 G、B，下弓落到四指 C。第 5 小节休止一拍后，上弓连 E、G，下弓落到高八度的 C。末尾低音 C 留足四拍。',
       'G2e B2e | C3 E3 G3 C4e B3e | A3 F3 D3 F3e E3e | D3 G3e F3e E3 D3 | C3h R E3e G3e |'
           'C4e D4e E4 C4 A3 | D4e C4e B3 G3 F3 | E3e F3e G3e E3e D3 G2 | C3w',
+      notePositions: const {(6, 3): CelloPosition.second},
     ),
     StudyNotation.score(
       7,
@@ -442,10 +443,30 @@ abstract final class CompanionScores {
       '西西里舞步 · 摇曳的附点',
       'G Minor',
       68,
-      '前半小节数成六个十六分音符，时长依次为三格、一格、两格。短音要轻，别把整组赶快。',
+      '每个大拍一弓，心里数六个十六分音符。第 5 小节下弓拉 D、降 E、F，依次占三格、一格、两格。上弓拉降 E、D，分四格、两格。两弓用时相同。',
       'G3e. A3s Bb3e D4 C4e | Bb3e. A3s G3e F#3 D3e | Eb3e. F3s G3e A3e C4e Bb3e | A3. D3. |'
           'D4e. Eb4s F4e Eb4 D4e | C4e. Bb3s A3e Bb3 G3e | A3e. G3s F#3e D3e F#3e A3e | G3h.',
       meter: 6,
+      notePositions: const {
+        (3, 2): CelloPosition.half,
+        (3, 5): CelloPosition.half,
+        // Use open D at the end of bar 4 to prepare A-string third.
+        (5, 1): CelloPosition.third,
+        (5, 2): CelloPosition.third,
+        (5, 3): CelloPosition.third,
+        (5, 4): CelloPosition.third,
+        (5, 5): CelloPosition.third,
+        (6, 1): CelloPosition.half,
+        (6, 4): CelloPosition.third,
+        (6, 5): CelloPosition.third,
+        // Close on the D string, with A stopped on the fourth finger.
+        (7, 1): CelloPosition.second,
+        (7, 2): CelloPosition.second,
+        (7, 3): CelloPosition.second,
+        (7, 5): CelloPosition.second,
+        (7, 6): CelloPosition.second,
+        (8, 1): CelloPosition.second,
+      },
     ),
     StudyNotation.score(
       8,

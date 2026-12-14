@@ -15,6 +15,7 @@ import '../core/score/score_model.dart';
 import 'sheet_music_painter.dart';
 
 enum ScoreExample {
+  dusk('Dusk.musicxml', '暮歌', '三拍子连弓与渐强渐弱 · 12 小节'),
   flow('Flow.musicxml', '流光', '变速与五、六、七连音 · 8 小节'),
   willow('Willow.musicxml', '柳岸', '三连音与钢琴伴奏 · 8 小节');
 

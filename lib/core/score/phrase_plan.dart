@@ -200,6 +200,24 @@ const _barBowings = <String, Map<int, Set<int>>>{
     1: {1, 2, 3, 4},
     3: {1, 2, 3, 4},
   },
+  'study_1009a': {
+    // Leave the last pair of each four-bar group on an up-bow.
+    7: {1, 2, 3, 4, 5, 7}, // separate C4 and C3, skipping D
+    16: {1, 2, 3, 4, 5, 6}, // low C to high E
+    20: {1, 3, 5, 6, 7, 8}, // use open D for the shift up to F
+    24: {1, 3, 4, 5, 7, 8}, // low G to high C
+    27: {1, 3, 4, 5, 6, 7}, // separate the octave F3–F2
+  },
+  'study_1009b': {
+    4: {1, 2, 3, 4, 5, 7}, // change bow on the shifts to and from G
+    19: {1, 3, 4, 5}, // release G before leaving third position
+  },
+  'study_accent': {
+    // Both quarter notes of each half-bar pickup share one up-bow.
+    1: {1},
+    3: {1, 4},
+    5: {1, 2},
+  },
 };
 
 // Each number is the last printed measure touched by the phrase. A weak
@@ -586,6 +604,53 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
       (4, '先听低音 A，再听空弦 A。两次 D、C 都用四、二指连弓'),
       (6, '高音 D 先问，低八度 D 再答。两次开头各四音分两弓'),
       (8, '二把一指升 F 连四指 A，末尾高、低两个 G 各拉两拍'),
+    ],
+  ),
+  'study_1009a': (
+    _Stroke.pairs,
+    [
+      (5, '上弓连 E、F，四指 G 落下弓。第 2 小节末两个 C 相隔八度，分弓拉'),
+      (9, '从高音 C 连到 B，第 7 小节反过来从高音 C 跳到低音 C'),
+      (13, '上弓连 B、C，落在 D。第 11 小节四指从 D 移到二把 E'),
+      (17, '第 16 小节低音 C 和高音 E 分弓，二把连四指 A、三指升 G'),
+      (21, '借第 20 小节空弦 D 移到三把，四指 F、三指 E 各一弓'),
+      (25, '第 24 小节两个低音 G 都单独起弓，先跳向 G，再跳向 C'),
+      (29, '第 27 小节高低两个 F 分弓，最后的 C 拉满三个四分音符'),
+    ],
+  ),
+  'study_1009b': (
+    _Stroke.pairs,
+    [
+      (5, '上弓连 C、D，二把三指降 E 落下弓。二指从 D 退回一把 C'),
+      (9, '第 6 小节在 D 弦三把用四、二、一指拉降 B、降 A、G'),
+      (13, '长降 E 后重新上弓连降 E、F。第 12 小节前四音留在 D 弦三把'),
+      (17, '上弓连 D、C，下弓回 D。第 16 小节末二把二指 G 连一指升 F'),
+      (21, '从三把一指 G 起，连二指降 A。第 19、20 小节的两个 D 换弓'),
+      (25, '半把一指降 E 连空弦 D。第 23 小节从空弦 G 上行，末小节四指 C'),
+    ],
+  ),
+  'cp_dance': (
+    _Stroke.pairs,
+    [
+      (5, '上弓连空弦 G、三指 B，下弓落到四指 C。长 C 后休止一拍'),
+      (9, '上弓连 E、G，换弦下弓连高音 C、D。四指从 D 移到二把 E'),
+    ],
+  ),
+  'study_accent': (
+    _Stroke.pairs,
+    [
+      (3, '上弓连空弦 A、三指升 F，下弓落到空弦 D，第二拍连 A、B'),
+      (5, '上弓从升 F 连到 G，下弓落到空弦 A。末音 G 留两拍'),
+      (8, '上弓连升 F、空弦 A。四指 D 后移到四把，一、三指连 E、升 F'),
+    ],
+  ),
+  'cp_sway': (
+    _Stroke.compound,
+    [
+      (2, '下弓连 G、A、降 B，分三格、一格、两格。上弓 D 四格、C 两格'),
+      (4, '半把一指降 E 连三指 F，转到四指 G。空弦 A 和 D 各数三下'),
+      (6, 'A 弦三把下弓连一、二、四指，上弓连二、一指，换弓回半把'),
+      (8, 'D 弦二把连四、二、一指，空弦 D 起上弓，二指 G 拉满两大拍'),
     ],
   ),
 };

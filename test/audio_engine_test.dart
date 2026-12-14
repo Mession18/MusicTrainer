@@ -8,6 +8,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:cello_practice/core/audio/audio_playback.dart';
 import 'package:cello_practice/core/audio/note_converter.dart';
 import 'package:cello_practice/core/audio/pitch_detector.dart';
+import 'package:cello_practice/core/audio/practice_take.dart';
 import 'package:cello_practice/core/audio/score_wave.dart';
 import 'package:cello_practice/core/audio/tone_audio_service.dart';
 import 'package:cello_practice/core/cello/bowing_techniques.dart';
@@ -54,6 +55,31 @@ double _rms(Int16List samples, int start, int duration) {
 }
 
 void main() {
+  test(
+    'in-memory clip uses the same transport and progress resets on completion',
+    () async {
+      final player = _FakePlayer();
+      final take = PracticeTake(createPlayer: () async => player)
+        ..add(Uint8List(8820), noteIndex: 1)
+        ..add(Uint8List(22050), noteIndex: 2);
+      final clip = take.clip(1, 1)!;
+      await take.replay(clip);
+      expect((player.source as BytesSource).bytes.length, 8820 + 44);
+      expect(take.position.value?.clip, clip);
+      player.positions.add(const Duration(milliseconds: 50));
+      expect(take.position.value?.elapsed.inMilliseconds, 50);
+      player.complete.add(null);
+      expect(take.position.value, isNull);
+      await take.replay();
+      expect((player.source as BytesSource).bytes.length, 8820 + 22050 + 44);
+      final pending = take.replay(clip);
+      take.stop();
+      await pending;
+      expect(take.position.value, isNull);
+      expect(player.played, ['bytes', 'bytes']);
+      take.clear();
+    },
+  );
   test(
     'rate changes target the playing file only, restore base speed after stop and completion',
     () async {
@@ -598,7 +624,9 @@ class _FakePlayer implements AudioPlayer {
   @override
   Future<void> resume() async {
     state = PlayerState.playing;
-    played.add((source as DeviceFileSource).path);
+    played.add(
+      source is BytesSource ? 'bytes' : (source as DeviceFileSource).path,
+    );
   }
 
   @override

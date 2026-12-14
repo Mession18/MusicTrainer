@@ -334,6 +334,9 @@ Future<PracticeOptions?> editPractice(
                         value: trajectory,
                         onChanged: (v) => update(() => trajectory = v),
                         title: const Text('乐谱音准轨迹'),
+                        subtitle: withTempo
+                            ? const Text('练习时在乐谱上实时显示。跟节拍结束后也可在小节复盘里查看音准。')
+                            : null,
                       ),
                       if (defaultTargetPlatform == TargetPlatform.android)
                         SwitchListTile(
@@ -342,7 +345,7 @@ Future<PracticeOptions?> editPractice(
                           onChanged: (v) => update(() => replay = v),
                           title: const Text('练后回听录音'),
                           subtitle: const Text(
-                            '仅保留当前轮前 3 分钟。进入下一轮、关闭报告或退出即清除，不上传。',
+                            '可按小节回听。本轮前 3 分钟仅存于内存，下一轮、关闭报告或退出即清除，不上传。',
                           ),
                         ),
                     ],
