@@ -7,22 +7,49 @@ import '../core/score/practice_history_manager.dart';
 import '../core/score/score_model.dart';
 import 'keyboard_practice_screen.dart';
 
-void _start(BuildContext context, KeyboardStudy study) {
+void _start(
+  BuildContext context,
+  KeyboardStudy study, {
+  ({int from, int to})? bars,
+  double speed = 1,
+}) {
+  KeyboardStudy? excerpt;
+  if (bars != null) {
+    try {
+      excerpt = study.onlyBars(bars.from, bars.to);
+    } on ArgumentError catch (e) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${e.message}，请换一段练习。')));
+      return;
+    }
+  }
   Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => KeyboardPracticeScreen(study: study),
+      builder: (_) =>
+          KeyboardPracticeScreen(study: study, excerpt: excerpt, speed: speed),
     ),
   );
 }
 
+/// [bars] uses inclusive, one-based measure numbers and overrides [focus].
+/// [speed] multiplies the written tempo.
 void playLessonOnKeys(
   BuildContext context,
   StudioLesson lesson, {
   bool both = false,
+  bool focus = false,
+  ({int from, int to})? bars,
+  double? speed,
 }) {
   final h = PracticeHistoryManager.forInstrument(Instrument.piano);
   final other = both ? h.lessonFor(lesson.partnerId!) : null;
-  _start(context, KeyboardStudy.lesson(lesson, other));
+  _start(
+    context,
+    KeyboardStudy.lesson(lesson, other),
+    bars: bars ?? (focus ? (from: lesson.focus.$1, to: lesson.focus.$2) : null),
+    speed: speed ?? (focus ? .75 : 1),
+  );
 }
 
 Future<void> chooseImportedKeys(
@@ -158,7 +185,7 @@ class _LibraryState extends State<KeyboardLibrary> {
                 _group(
                   context,
                   choices,
-                  '直接按屏幕琴键或接入系统 MIDI 键盘。先练双手同向，再试旋律与伴奏。不使用麦克风。',
+                  '共 ${choices.length} 组合奏。点「听示范」可分手听，点小节可选重点段。用屏幕琴键或 MIDI 键盘合奏，不使用麦克风。',
                 ),
                 _group(
                   context,
@@ -168,7 +195,7 @@ class _LibraryState extends State<KeyboardLibrary> {
                 _group(
                   context,
                   singles,
-                  '按 24 课的顺序分手练。先逐组认键，再跟拍。完成后可在「双手合奏」里合起来弹。',
+                  '按 ${singles.length} 课的顺序分手练。先逐组认键，再跟拍。完成后可在「双手合奏」里合起来弹。',
                 ),
                 ListView(
                   padding: const EdgeInsets.all(18),

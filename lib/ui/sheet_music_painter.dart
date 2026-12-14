@@ -716,6 +716,7 @@ class ScoreCanvasPainter extends CustomPainter {
       final place = score.instrument.placement(
         note.midi,
         preferredString: note.studioString,
+        position: note.studioPosition,
       );
       final text = note.pianoFinger != null
           ? '${note.clef == ScoreClef.bass ? "左" : "右"} · ${note.pianoFinger} 指'
@@ -723,7 +724,7 @@ class ScoreCanvasPainter extends CustomPainter {
           ? (score.instrument.isKeyboard
                 ? score.instrument.guide(note.midi).split(' · ').last
                 : '高把位')
-          : '${NoteConverter.noteNames[score.instrument.openStrings[place.string] % 12]}·${place.finger}';
+          : '${NoteConverter.noteNames[score.instrument.openStrings[place.string] % 12]}·${note.studioPosition == 3 ? 'III·' : ''}${place.finger}';
       _musicLabel(
         canvas,
         text,
@@ -1102,7 +1103,7 @@ class ScoreCanvasPainter extends CustomPainter {
             canvas,
             '${n.pianoFinger}',
             x,
-            staffTop - 30,
+            staffTop - 42,
             14,
             color: bar.clef == ScoreClef.bass
                 ? const Color(0xff9f5422)

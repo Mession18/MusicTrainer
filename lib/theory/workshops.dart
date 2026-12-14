@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'ear_lab.dart';
 import 'sight_lab.dart';
+import 'sight_cards.dart' show SightClef;
 import 'pulse_pattern.dart';
 import 'rhythm_lab.dart';
 import 'theory_path.dart';
@@ -31,6 +32,7 @@ void openLab(
   LabTrack track, {
   String? skill,
   int level = 1,
+  SightClef clef = SightClef.treble,
 }) {
   void finish(String name, int difficulty, int correct, int total) =>
       p.recordWorkout(track, name, difficulty, correct, total);
@@ -43,6 +45,7 @@ void openLab(
           initialLevel: level,
         ),
         LabTrack.sight => SightLab(
+          initialClef: clef,
           onFinish: finish,
           initialSkill: skill,
           initialLevel: level,

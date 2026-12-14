@@ -21,6 +21,6 @@ flutter test test/instrument_studio_test.dart
 | `assets/audio/violin.bank` | 54–90 | `be6cffa485aba3e6b8fb272bd374f3829c0979beece9eebb7ef2b425257947e2` |
 | `assets/audio/viola.bank` | 48–87 | `a4815400c2f0d5da87ec42d39b56c7a884ff0e7fb6345892080365fdbb68b6c8` |
 
-小提琴跟练音域为 G3–F♯6，中提琴为 C3–D6。一把位提示按最近的低侧空弦计算。工具页可比较同音的四指与邻弦空弦。示范未按实际用弦切换独立采样，超过一把位提示范围时请自行选择指法。
+小提琴跟练音域为 G3–F♯6，中提琴为 C3–D6。[课程](string-course.md)里的指定用弦和一、三把位会同时显示在谱面和指板上，III 表示第三把位。「工具 → 空弦调音与指距」可以比较同音的两种指法。示范会按谱面区分空弦与按弦，未给同音异弦分别录制采样。导入谱无专门换把标记时仅建议一把位内的指法，高音需自己选弦、选把位。
 
 [《晨风》四种音色试听](https://github.com/Mession18/MusicTrainer/releases/download/v2.0.0/MusicTrainer-Dawn.mp3)使用应用的乐谱渲染器。先听大提琴全曲，然后依次是中提琴、小提琴和钢琴的前四小节，均配原谱钢琴。音高回归测试使用离线 PCM，不能替代真实房间的拾音测试。

@@ -25,32 +25,37 @@ enum Instrument {
     cello => '大提琴独奏',
   };
 
-  // First-position suggestions; no implied finger beyond the hand frame.
-  // An open string also sounds at the lower string's fourth finger.
-  // Keep that choice when the learner taps a specific string on the map.
+  // Semitones above the open string. These are the course fingerings.
+  // Adjacent hand frames can produce the same pitch on different strings.
+  static const _first = ['空弦', '低一指', '一指', '低二指', '高二指', '三指', '高三指', '四指'];
+  static const _third = ['一指', '高一指', '二指', '低三指', '三指', '低四指', '四指'];
   ({int string, int offset, String finger})? placement(
     int midi, {
     int? preferredString,
+    int position = 1,
   }) {
-    final index =
+    if (this == cello || isKeyboard || (position != 1 && position != 3)) {
+      return null;
+    }
+    final names = position == 3 ? _third : _first;
+    final first = position == 3 ? 5 : 0;
+    bool inFrame(int base) =>
+        midi - base >= first && midi - base < first + names.length;
+    final preferredFits =
         preferredString != null &&
-            preferredString >= 0 &&
-            preferredString < openStrings.length &&
-            midi >= openStrings[preferredString] &&
-            midi <= openStrings[preferredString] + 7
+        preferredString >= 0 &&
+        preferredString < openStrings.length &&
+        inFrame(openStrings[preferredString]);
+    if (position == 3 && preferredString != null && !preferredFits) return null;
+    final index = preferredFits
         ? preferredString
-        : openStrings.lastIndexWhere((root) => root <= midi);
-    if (index < 0 || this == cello) return null;
+        : openStrings.lastIndexWhere(inFrame);
+    if (index < 0) return null;
     final gap = midi - openStrings[index];
-    if (gap > 7) return null;
-    return (
-      string: index,
-      offset: gap,
-      finger: const ['空弦', '低一指', '一指', '低二指', '高二指', '三指', '高三指', '四指'][gap],
-    );
+    return (string: index, offset: gap, finger: names[gap - first]);
   }
 
-  String guide(int midi, {int? preferredString}) {
+  String guide(int midi, {int? preferredString, int position = 1}) {
     if (isKeyboard) {
       return switch (midi % 12) {
         1 || 3 || 6 || 8 || 10 => '黑键',
@@ -60,7 +65,11 @@ enum Instrument {
         _ => '白键',
       };
     }
-    final p = placement(midi, preferredString: preferredString);
+    final p = placement(
+      midi,
+      preferredString: preferredString,
+      position: position,
+    );
     if (p == null) return '高把位 · 核对音高';
     final root = const [
       'C',
@@ -76,6 +85,7 @@ enum Instrument {
       'B♭',
       'B',
     ][openStrings[p.string] % 12];
+    if (position == 3) return '$root 弦 · 三把位 · ${p.finger}';
     return '$root 弦 · ${p.finger}';
   }
 }

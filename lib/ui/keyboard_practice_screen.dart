@@ -15,7 +15,18 @@ enum _Phase { step, preparing, count, demo, timed, report }
 
 class KeyboardPracticeScreen extends StatefulWidget {
   final KeyboardStudy study;
-  const KeyboardPracticeScreen({super.key, required this.study});
+  final KeyboardStudy? excerpt;
+  final KeyboardProgress? progress;
+  final ToneAudioService? audio;
+  final double speed;
+  const KeyboardPracticeScreen({
+    super.key,
+    required this.study,
+    this.excerpt,
+    this.progress,
+    this.audio,
+    this.speed = 1,
+  }) : assert(speed > 0 && speed < double.infinity);
   @override
   State<KeyboardPracticeScreen> createState() => _KeyboardPracticeScreenState();
 }
@@ -23,14 +34,15 @@ class KeyboardPracticeScreen extends StatefulWidget {
 class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
   final _midi = MidiInput();
   final _monitor = KeyMonitor();
-  final _tones = ToneAudioService();
-  final _progress = KeyboardProgress.shared;
+  late final _tones = widget.audio ?? ToneAudioService();
+  late final _progress = widget.progress ?? KeyboardProgress.shared;
   final _clock = Stopwatch();
   final _subscriptions = <StreamSubscription<Object?>>[];
   late final AppLifecycleListener _life;
-  late KeyboardStudy _study = widget.study;
+  late final KeyboardStudy? _focus = widget.study.focus;
+  late KeyboardStudy _study = widget.excerpt ?? widget.study;
   late KeyboardRun _run = KeyboardRun(_study);
-  late double _bpm = _study.score.tempoBpm;
+  late double _bpm = _study.score.tempoBpm * widget.speed;
   _Phase _phase = _Phase.step;
   Timer? _ticker;
   int _ticket = 0, _count = 0, _demoAt = 0;
@@ -165,11 +177,43 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     if (_run.index != before) setState(() => _wrong = null);
   }
 
-  Future<void> _play(bool demo) async {
+  Future<void> _listen() async {
+    if (_study.hands.length != 2) return _play(true);
+    final right = _study.handDemo(leftHand: false);
+    final left = _study.handDemo(leftHand: true);
+    final selected = await _sheet<KeyboardStudy>(
+      context,
+      (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(
+            title: Text('示范声部'),
+            subtitle: Text('分手听完后，仍按双手合奏练习。'),
+          ),
+          for (final (label, source) in [
+            ('听双手', _study),
+            ('只听右手', right),
+            ('只听左手', left),
+          ])
+            ListTile(
+              leading: const Icon(Icons.headphones),
+              title: Text(label),
+              enabled: source != null,
+              subtitle: source == null ? const Text('这一段没有起音') : null,
+              onTap: () => Navigator.pop(ctx, source),
+            ),
+        ],
+      ),
+    );
+    if (mounted && selected != null) await _play(true, example: selected);
+  }
+
+  Future<void> _play(bool demo, {KeyboardStudy? example}) async {
     _halt();
     final request = _ticket;
-    final s = _study.score;
-    final (a, b) = _study.range;
+    final source = example ?? _study;
+    final s = source.score;
+    final (a, b) = source.range;
     final bar = s.measures.firstWhere(
       (m) => m.number == s.allNotes[a].measureNumber,
     );
@@ -177,11 +221,11 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
       _error = null;
       _wrong = null;
       _demoAt = 0;
-      _run = KeyboardRun(_study, timed: !demo, speed: _bpm);
+      _run = KeyboardRun(source, timed: !demo, speed: _bpm);
       _phase = _Phase.preparing;
     });
     try {
-      final track = demo ? _study.track : const <Never>[];
+      final track = demo ? source.track : const <Never>[];
       await _tones.prepareScore(
         s,
         tempoBpm: _bpm,
@@ -195,7 +239,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
       if (!mounted || request != _ticket) return;
       if (!demo) {
         final pulse =
-            (60000000 * bar.beatStep / s.timeline.bpmAt(_study.from, _bpm))
+            (60000000 * bar.beatStep / s.timeline.bpmAt(source.from, _bpm))
                 .round();
         final watch = Stopwatch()..start();
         final pulses = bar.timeSignatureNumerator.clamp(1, 8);
@@ -236,7 +280,10 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         ..start();
       _epochMs = 0;
       _midiOrigin = null;
-      setState(() => _phase = demo ? _Phase.demo : _Phase.timed);
+      setState(() {
+        if (demo && _run.times.first > 0) _demoAt = -1;
+        _phase = demo ? _Phase.demo : _Phase.timed;
+      });
       _ticker = Timer.periodic(
         const Duration(milliseconds: 24),
         (_) => _tick(),
@@ -317,48 +364,93 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     }
   }
 
+  Future<T?> _sheet<T>(BuildContext context, WidgetBuilder builder) =>
+      showModalBottomSheet<T>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        isScrollControlled: true,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .82,
+        ),
+        builder: builder,
+      );
+
+  String _section(KeyboardStudy study) {
+    final span = study.bars;
+    if (span == null) return '全曲';
+    final (first, last) = span;
+    if (first == last) return '单练 · 第 $first 小节';
+    final tag = span == _focus?.bars ? '重点段' : '选段';
+    return '$tag · 第 $first–$last 小节';
+  }
+
+  void _select(KeyboardStudy study) {
+    if (identical(study, _focus)) {
+      _bpm = study.score.tempoBpm * .75;
+    } else if (study.bars == null) {
+      _bpm = study.score.tempoBpm;
+    }
+    _stop(study: study);
+  }
+
   Future<void> _chooseBar() async {
+    if (_busy) _stop();
     final options = widget.study.attacks.map((a) => a.bar).toSet().toList();
-    final last = <String, int>{
-      for (final timed in [false, true])
-        if (_progress.result(_study.id, timed: timed)?.reviewBar
-            case final int bar)
-          if (options.contains(bar)) (timed ? '跟拍' : '逐组'): bar,
-    };
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (ctx) => ListView.builder(
-        shrinkWrap: true,
-        itemCount: options.length + last.length + 1,
-        itemBuilder: (_, row) {
-          if (row < last.length) {
-            final prior = last.entries.elementAt(row);
-            return ListTile(
-              leading: const Icon(Icons.history),
-              title: Text('上次${prior.key}难点 · 第 ${prior.value} 小节'),
-              onTap: () => Navigator.pop(ctx, options.indexOf(prior.value) + 1),
+    final selected = await _sheet<KeyboardStudy>(context, (ctx) {
+      void pick(KeyboardStudy choice) => Navigator.pop(ctx, choice);
+      final shortcuts = [
+        for (final timed in [false, true])
+          if (_progress.result(_study.id, timed: timed)?.reviewBar
+              case final int bar)
+            if (options.contains(bar))
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: Text('上次${timed ? "跟拍" : "逐组"}难点 · 第 $bar 小节'),
+                onTap: () => pick(widget.study.onlyBar(bar)),
+              ),
+        ListTile(
+          leading: const Icon(Icons.library_music_outlined),
+          title: const Text('回到全曲'),
+          selected: _study.bars == null,
+          onTap: () => pick(widget.study),
+        ),
+        if (_focus case final focus?)
+          ListTile(
+            leading: const Icon(Icons.center_focus_strong),
+            title: Text(_section(focus)),
+            subtitle: const Text('从 75% 速度开始'),
+            selected: _study.bars == focus.bars,
+            onTap: () => pick(focus),
+          ),
+        ListTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('自选起止小节'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            final range = await _sheet<KeyboardStudy>(
+              ctx,
+              (_) => _BarRangePicker(study: widget.study),
             );
-          }
-          final i = row - last.length;
+            if (ctx.mounted && range != null) pick(range);
+          },
+        ),
+      ];
+      return ListView.builder(
+        shrinkWrap: true,
+        itemCount: options.length + shortcuts.length,
+        itemBuilder: (_, row) {
+          if (row < shortcuts.length) return shortcuts[row];
+          final number = options[row - shortcuts.length];
           return ListTile(
-            title: Text(i == 0 ? '回到全曲' : '第 ${options[i - 1]} 小节'),
-            selected: i == 0
-                ? _study.bar == null
-                : _study.bar == options[i - 1],
-            onTap: () => Navigator.pop(ctx, i),
+            title: Text('第 $number 小节'),
+            selected: _study.bars == (number, number),
+            onTap: () => pick(widget.study.onlyBar(number)),
           );
         },
-      ),
-    );
-    if (mounted && selected != null) {
-      _stop(
-        study: selected == 0
-            ? widget.study
-            : widget.study.onlyBar(options[selected - 1]),
       );
-    }
+    });
+    if (mounted && selected != null) _select(selected);
   }
 
   @override
@@ -403,12 +495,20 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
 
   Widget _exercise() {
     final demo = _phase == _Phase.demo;
-    final index = demo ? _demoAt : _run.index;
-    final attack = _study.attacks[index];
-    final total = _study.attacks.length;
+    final waiting = demo && _demoAt < 0;
+    final source = _run.study;
+    final index = demo ? math.max(0, _demoAt) : _run.index;
+    final attack = source.attacks[index];
+    final total = source.attacks.length;
+    final section = _study.bars == null
+        ? '全曲 · 第 ${attack.bar} 小节'
+        : _section(_study);
+    final multiple = _study.bars?.$1 != _study.bars?.$2;
     final tag = switch (_phase) {
       _Phase.count => '预备  $_count',
       _Phase.preparing => '准备中…',
+      _Phase.demo when source.hands.length == 1 =>
+        '${source.hands.first.leftHand ? "左手" : "右手"}示范中',
       _Phase.demo => '示范中',
       _Phase.timed => '跟拍 · ${_run.hits.length} 组命中',
       _ =>
@@ -426,7 +526,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         final surface = PlayableKeys(
           low: _low,
           high: _high,
-          target: attack,
+          target: waiting ? null : attack,
           writtenNames: _study.writtenNames,
           pressed: _run.held,
           reveal: _reveal,
@@ -439,7 +539,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               LinearProgressIndicator(
-                value: (index + 1) / total,
+                value: waiting ? 0 : (index + 1) / total,
                 color: keyGreen,
                 minHeight: 4,
               ),
@@ -451,17 +551,14 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
-                          onPressed: _busy ? null : _chooseBar,
+                          onPressed: _chooseBar,
                           icon: const Icon(Icons.tune, size: 17),
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                           ),
                           label: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${_study.bar == null ? "全曲" : "单练"} · 第 ${attack.bar} 小节',
-                              maxLines: 1,
-                            ),
+                            child: Text(section, maxLines: 1),
                           ),
                         ),
                       ),
@@ -471,7 +568,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          '第 ${index + 1} / $total 组',
+                          '第 ${waiting ? 0 : index + 1} / $total 组',
                           style: const TextStyle(
                             color: keyGreen,
                             fontWeight: FontWeight.w600,
@@ -486,7 +583,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                   children: [
                     if (!short)
                       Container(
-                        height: _study.hands.length == 2
+                        height: source.hands.length == 2
                             ? math.min(235.0, box.maxHeight * .29)
                             : 116,
                         padding: const EdgeInsets.all(5),
@@ -494,11 +591,15 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: KeyboardScore(study: _study, index: index),
+                        child: KeyboardScore(study: source, index: index),
                       ),
                     if (!short) const SizedBox(height: 9),
                     Text(
-                      tag,
+                      short
+                          ? '$section · $tag'
+                          : multiple && !waiting
+                          ? '第 ${attack.bar} 小节 · $tag'
+                          : tag,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 14,
@@ -513,7 +614,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          labels.join('    +    '),
+                          waiting ? '休止 · 等待起音' : labels.join('    +    '),
                           style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
@@ -548,7 +649,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 5),
                         child: Text(
-                          _study.hint,
+                          source.hint,
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontSize: 13, height: 1.45),
                         ),
@@ -574,7 +675,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                 child: surface,
               ),
               const SizedBox(height: 5),
-              _controls(),
+              _controls(short: short),
               const SizedBox(height: 6),
             ],
           ),
@@ -583,8 +684,14 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
     );
   }
 
-  Widget _controls() => Row(
+  Widget _controls({required bool short}) => Row(
     children: [
+      if (short)
+        IconButton(
+          tooltip: '选择小节',
+          icon: const Icon(Icons.tune),
+          onPressed: _chooseBar,
+        ),
       IconButton(
         tooltip: '重新开始',
         icon: const Icon(Icons.replay),
@@ -630,7 +737,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         Expanded(
           child: FilledButton.tonal(
             style: _style,
-            onPressed: () => _play(true),
+            onPressed: _listen,
             child: const FittedBox(child: Text('听示范')),
           ),
         ),
@@ -690,7 +797,10 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
                 : '以应用节拍为准，设备延迟也会影响结果。',
           ),
         ],
-        if (_study.bar != null) const Text('小节单练不影响全曲成绩。'),
+        if (_study.bar != null) ...[
+          Text(_section(_study)),
+          const Text('小节单练不影响全曲成绩。'),
+        ],
         ListenableBuilder(
           listenable: _progress,
           builder: (_, _) {
@@ -717,7 +827,7 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
         FilledButton(onPressed: () => _stop(), child: const Text('再练一遍')),
         if (_study.bar != null)
           TextButton(
-            onPressed: () => _stop(study: widget.study),
+            onPressed: () => _select(widget.study),
             child: const Text('回到全曲'),
           ),
         OutlinedButton(
@@ -746,6 +856,79 @@ class _KeyboardPracticeScreenState extends State<KeyboardPracticeScreen> {
             ),
         if (!noInput && errors.length > 32)
           Text('已显示前 32 处，共 ${errors.length} 处。'),
+      ],
+    );
+  }
+}
+
+/// Pick written boundaries rather than attacks. Silence can be part of a
+/// phrase on either side, but there must be at least one key to practise.
+class _BarRangePicker extends StatefulWidget {
+  const _BarRangePicker({required this.study});
+  final KeyboardStudy study;
+
+  @override
+  State<_BarRangePicker> createState() => _BarRangePickerState();
+}
+
+class _BarRangePickerState extends State<_BarRangePicker> {
+  int? _start;
+  late final _bars = [
+    for (final m in widget.study.score.measures)
+      if (m.notes.isNotEmpty) m.number,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final first = _start;
+    final attacks = widget.study.attacks;
+    final offset = first == null ? 0 : _bars.indexOf(first);
+    final firstAttack = first == null
+        ? null
+        : attacks.firstWhere((a) => a.bar >= first).bar;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: BackButton(
+            onPressed: () {
+              if (first == null) {
+                Navigator.pop(context);
+              } else {
+                setState(() => _start = null);
+              }
+            },
+          ),
+          title: Text(first == null ? '选择起始小节' : '从第 $first 小节起，选择结束小节'),
+        ),
+        Flexible(
+          child: ListView.builder(
+            key: ValueKey(first),
+            shrinkWrap: true,
+            itemCount: _bars.length - offset,
+            itemBuilder: (_, index) {
+              final number = _bars[offset + index];
+              final enabled = firstAttack == null
+                  ? number <= attacks.last.bar
+                  : number >= firstAttack;
+              return ListTile(
+                title: Text('第 $number 小节'),
+                enabled: enabled,
+                subtitle: enabled ? null : const Text('这段没有起音'),
+                onTap: () {
+                  if (first == null) {
+                    setState(() => _start = number);
+                  } else {
+                    Navigator.pop(
+                      context,
+                      widget.study.onlyBars(first, number),
+                    );
+                  }
+                },
+              );
+            },
+          ),
+        ),
       ],
     );
   }

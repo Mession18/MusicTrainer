@@ -109,11 +109,13 @@ class NoteIssue {
           } else if (score.instrument.placement(
                 n.midi,
                 preferredString: n.studioString,
+                position: n.studioPosition,
               )
               case final p?) {
             final where = score.instrument.guide(
               n.midi,
               preferredString: n.studioString,
+              position: n.studioPosition,
             );
             tip = p.offset == 0
                 ? '先在工具里试听 ${n.displayName}，再单独核对$where 的音高。'

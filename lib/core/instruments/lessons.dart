@@ -5,6 +5,7 @@ import 'instrument.dart';
 
 part 'piano_course.dart';
 part 'string_course.dart';
+part 'string_advanced.dart';
 
 class StudioLesson {
   final MusicalScore score;
@@ -323,7 +324,7 @@ StudioLesson _courseLesson(
   };
   final bars = <ScoreMeasure>[];
   const levels = {'pp': 40, 'p': 54, 'mp': 66, 'mf': 82, 'f': 98, 'ff': 112};
-  final tokenPattern = RegExp(r'^([A-G])([#b]?)([2-6])(?:@(\d))?$');
+  final tokenPattern = RegExp(r'^([A-G])([#b]?)([2-6])(?:@(\d)(?:\^(3))?)?$');
   double beat = 0;
   int? level;
   int id = 0;
@@ -353,17 +354,19 @@ StudioLesson _courseLesson(
                     ? -1
                     : 0);
       final guide = int.tryParse(match?[4] ?? '');
+      final position = int.tryParse(match?[5] ?? '') ?? 1;
+      final place = kind.placement(
+        pitch,
+        preferredString: guide,
+        position: position,
+      );
       if (!rest &&
           (pitch < kind.minMidi ||
               pitch > kind.maxMidi ||
               (kind.isKeyboard
-                  ? guide == null || guide < 1 || guide > 5
-                  : kind.placement(pitch, preferredString: guide) == null ||
-                        guide != null &&
-                            kind
-                                    .placement(pitch, preferredString: guide)
-                                    ?.string !=
-                                guide))) {
+                  ? position != 1 || guide == null || guide < 1 || guide > 5
+                  : place == null ||
+                        (guide != null && place.string != guide)))) {
         throw FormatException('$title 的 $value 超出本课音域或指法不正确');
       }
       final j = id + 1;
@@ -385,6 +388,7 @@ StudioLesson _courseLesson(
           celloFingering: false,
           pianoFinger: kind.isKeyboard ? guide : null,
           studioString: kind.isKeyboard ? null : guide,
+          studioPosition: position,
           expression: NoteExpression(
             dynamicMark: mark,
             levels: level == null

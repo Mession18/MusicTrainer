@@ -1,18 +1,49 @@
+import 'package:cello_practice/core/audio/tone_audio_service.dart';
 import 'package:cello_practice/core/instruments/instrument.dart';
 import 'package:cello_practice/core/instruments/keyboard_progress.dart';
 import 'package:cello_practice/core/instruments/keyboard_study.dart';
 import 'package:cello_practice/core/instruments/lessons.dart';
+import 'package:cello_practice/core/score/piano_part.dart';
+import 'package:cello_practice/ui/keyboard_library.dart';
 import 'package:cello_practice/ui/keyboard_practice_screen.dart';
 import 'package:cello_practice/ui/keyboard_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+// Capture the exact arguments passed to the player. Actual PCM rendering
+// with the bundled sample bank is tested separately in keyboard_focus_test.
+class _Audio implements ToneAudioService {
+  late Invocation playback;
+  @override
+  Stream<Duration> get onScorePositionChanged => const Stream.empty();
+  @override
+  Stream<void> get onScorePlayerComplete => const Stream.empty();
+  @override
+  Stream<String> get onPlaybackError => const Stream.empty();
+  @override
+  Future<void> stop() async {}
+  @override
+  Future<void> playClick({bool isDownbeat = false}) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #prepareScore) return Future<void>.value();
+    if (invocation.memberName == #playScore) {
+      playback = invocation;
+      return Future<bool>.value(true);
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
 Future<void> _open(
   WidgetTester t,
   KeyboardStudy study,
   Size size, {
   double textScale = 1.4,
+  void Function(BuildContext)? openLesson,
+  KeyboardProgress? progress,
+  ToneAudioService? audio,
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -27,7 +58,20 @@ Future<void> _open(
     t.view.resetDevicePixelRatio();
     t.platformDispatcher.clearTextScaleFactorTestValue();
   });
-  await t.pumpWidget(MaterialApp(home: KeyboardPracticeScreen(study: study)));
+  if (openLesson == null) {
+    await t.pumpWidget(
+      MaterialApp(
+        home: KeyboardPracticeScreen(
+          study: study,
+          progress: progress,
+          audio: audio,
+        ),
+      ),
+    );
+  } else {
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    openLesson(t.element(find.byType(Scaffold)));
+  }
   await t.pumpAndSettle();
 }
 
@@ -70,10 +114,144 @@ Future<void> _tap(WidgetTester t, Finder target) async {
 }
 
 void main() {
+  testWidgets('分听只播放所选声部，跟拍只播节拍，可在播放中恢复全曲', (t) async {
+    final lessons = studioLessons(Instrument.piano);
+    final study = KeyboardStudy.lesson(lessons[16], lessons[17]);
+    final excerpt = study.onlyBars(5, 6);
+    final audio = _Audio();
+    await _open(t, study, const Size(390, 760), audio: audio);
+    await _tap(t, find.text('全曲 · 第 1 小节'));
+    await _tap(t, find.text('自选起止小节'));
+    await _tap(t, find.text('第 5 小节').last);
+    await _tap(t, find.text('第 6 小节').last);
+    for (final (label, source) in [
+      ('只听右手', excerpt.handDemo(leftHand: false)!),
+      ('只听左手', excerpt.handDemo(leftHand: true)!),
+      ('听双手', excerpt),
+    ]) {
+      await _tap(t, find.text('听示范'));
+      await _tap(t, find.text(label));
+      final args = audio.playback.namedArguments;
+      expect(audio.playback.positionalArguments.single, source.score);
+      expect((args[#startIndex], args[#endIndex]), source.range);
+      expect(args[#includeMelody], isFalse);
+      expect(args[#includeMetronome], isFalse);
+      expect(
+        (args[#piano] as List<PianoNote>).map((n) => (n.midi, n.startBeat)),
+        source.track.map((n) => (n.midi, n.startBeat)),
+      );
+      if (label == '只听右手') {
+        expect(_keys(t).target, isNull);
+        expect(find.text('休止 · 等待起音'), findsOneWidget);
+      } else {
+        expect(_keys(t).target!.keys, {55});
+      }
+      await _tap(t, find.text('停止'));
+      expect(_keys(t).target!.keys, excerpt.attacks.first.keys);
+    }
+    await _tap(t, find.text('跟拍'));
+    await t.pump(const Duration(seconds: 20));
+    final args = audio.playback.namedArguments;
+    expect((args[#startIndex], args[#endIndex]), excerpt.range);
+    expect(args[#includeMetronome], isTrue);
+    expect(args[#piano], isEmpty);
+    await _tap(t, find.text('选段 · 第 5–6 小节'));
+    await _tap(t, find.text('回到全曲'));
+    expect(_keys(t).target!.keys, study.attacks.first.keys);
+  });
+
+  testWidgets('从左手课直达合手重点段，分听菜单、重练和恢复全曲', (t) async {
+    final lessons = studioLessons(Instrument.piano);
+    final study = KeyboardStudy.lesson(lessons[17], lessons[16]);
+    await _open(
+      t,
+      study,
+      const Size(320, 568),
+      textScale: 1.6,
+      openLesson: (context) =>
+          playLessonOnKeys(context, lessons[17], both: true, focus: true),
+    );
+    final progress = KeyboardProgress.shared;
+    final before = progress.result(study.id);
+    final focus = study.focus!;
+    expect(find.text('重点段 · 第 4–5 小节'), findsOneWidget);
+    expect(
+      find.text('${(study.score.tempoBpm * .75).round()} BPM ▾'),
+      findsOneWidget,
+    );
+    await _tap(t, find.text('听示范'));
+    expect(find.text('听双手'), findsOneWidget);
+    expect(find.text('只听左手'), findsOneWidget);
+    expect(find.text('只听右手'), findsOneWidget);
+    await t.tapAt(const Offset(12, 12));
+    await t.pumpAndSettle();
+    await _play(t, focus.attacks);
+    expect(find.text('小节练习报告'), findsOneWidget);
+    expect(progress.result(study.id), before);
+    await _tap(t, find.text('再练一遍'));
+    expect(_keys(t).target!.keys, focus.attacks.first.keys);
+    await _tap(t, find.text('重点段 · 第 4–5 小节'));
+    await _tap(t, find.text('回到全曲'));
+    expect(find.text('全曲 · 第 1 小节'), findsOneWidget);
+    expect(find.text('${study.score.tempoBpm.round()} BPM ▾'), findsOneWidget);
+    expect(_keys(t).target!.keys, study.attacks.first.keys);
+    await _tap(t, find.text('全曲 · 第 1 小节'));
+    await _tap(t, find.text('重点段 · 第 4–5 小节'));
+    expect(_keys(t).target!.keys, focus.attacks.first.keys);
+  });
+
+  testWidgets('从单手重点段转到自选起止小节，保留速度并连续练习', (t) async {
+    final lesson = studioLessons(Instrument.piano)[8];
+    final study = KeyboardStudy.lesson(lesson);
+    await _open(
+      t,
+      study,
+      const Size(360, 640),
+      openLesson: (context) => playLessonOnKeys(context, lesson, focus: true),
+    );
+    await _tap(t, find.text('重点段 · 第 1–2 小节'));
+    await _tap(t, find.text('自选起止小节'));
+    expect(find.text('选择起始小节'), findsOneWidget);
+    await _tap(t, find.text('第 2 小节').last);
+    expect(find.text('从第 2 小节起，选择结束小节'), findsOneWidget);
+    await _tap(t, find.text('第 4 小节').last);
+    expect(find.text('选段 · 第 2–4 小节'), findsOneWidget);
+    expect(find.text('45 BPM ▾'), findsOneWidget);
+    await _play(t, study.onlyBars(2, 4).attacks);
+    await _tap(t, find.text('回到全曲'));
+    expect(find.text('全曲 · 第 1 小节'), findsOneWidget);
+    expect(find.text('60 BPM ▾'), findsOneWidget);
+  });
+
+  testWidgets('横屏从分句入口按指定范围和倍速合手，能切回全曲', (t) async {
+    final lessons = studioLessons(Instrument.piano);
+    final study = KeyboardStudy.lesson(lessons[8], lessons[9]);
+    await _open(
+      t,
+      study,
+      const Size(600, 320),
+      textScale: 1.6,
+      openLesson: (context) => playLessonOnKeys(
+        context,
+        lessons[8],
+        both: true,
+        bars: (from: 2, to: 3),
+        speed: .5,
+      ),
+    );
+    expect(find.text('30 BPM ▾'), findsOneWidget);
+    expect(_keys(t).target!.keys, study.onlyBar(2).attacks.first.keys);
+    await _tap(t, find.byTooltip('选择小节'));
+    await _tap(t, find.text('回到全曲'));
+    expect(_keys(t).target!.keys, study.attacks.first.keys);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('小屏双音需同时按下，错音报告可复习小节并重练全曲', (t) async {
     final study = KeyboardStudy.chords().first;
-    await _open(t, study, const Size(320, 600));
-    final progress = KeyboardProgress.shared;
+    // The store's initial load must run on the current fake clock.
+    final progress = KeyboardProgress();
+    await _open(t, study, const Size(320, 600), progress: progress);
     final before = progress.result(study.id)?.attempts ?? 0;
     expect(_keys(t).target!.keys, {60, 64});
     await _tap(t, find.byTooltip('隐藏琴键提示'));

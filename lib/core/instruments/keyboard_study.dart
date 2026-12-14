@@ -27,22 +27,28 @@ class KeyboardStudy {
   final List<PianoNote> track;
   final List<KeyAttack> attacks;
   final int low, high;
-  final int? bar;
-  double get from => bar == null
+
+  /// Inclusive written measure numbers. Even an excerpt covering every
+  /// measure stays separate from a full performance in KeyboardProgress.
+  final (int, int)? bars;
+  int? get bar => bars?.$1;
+  late final double from = bars == null
       ? score.measures.first.startBeat
       : score.measures.firstWhere((m) => m.number == bar).startBeat;
   double get until {
-    final m = bar == null
+    final m = bars == null
         ? score.measures.last
-        : score.measures.lastWhere((m) => m.number == bar);
+        : score.measures.lastWhere((m) => m.number == bars!.$2);
     return m.startBeat + m.actualDurationBeats;
   }
 
-  (int, int) get range => bar == null
+  // Use written boundaries, including rests, even if only the other hand
+  // plays at the start or end of the excerpt.
+  late final (int, int) range = bars == null
       ? (0, score.allNotes.length - 1)
       : (
           score.allNotes.indexWhere((n) => n.measureNumber == bar),
-          score.allNotes.lastIndexWhere((n) => n.measureNumber == bar),
+          score.allNotes.lastIndexWhere((n) => n.measureNumber == bars!.$2),
         );
   KeyboardStudy._(
     this.id,
@@ -53,7 +59,7 @@ class KeyboardStudy {
     this.attacks,
     this.low,
     this.high,
-    this.bar,
+    this.bars,
     this.hands,
   );
 
@@ -121,12 +127,16 @@ class KeyboardStudy {
     );
   }
 
+  // Both hands share the right hand's ID for the duet result.
+  static String lessonId(StudioLesson lesson, {required bool both}) => both
+      ? 'pair/${lesson.leftHand ? lesson.partnerId : lesson.score.id}'
+      : 'solo/${lesson.score.id}';
+
   factory KeyboardStudy.lesson(StudioLesson first, [StudioLesson? second]) {
     final hands = [first, ?second]..sort((a, b) => a.leftHand ? 1 : -1);
     final s = hands.first.score;
-    final tag = second == null ? 'solo' : 'pair';
     return KeyboardStudy.fromNotes(
-      '$tag/${s.id}',
+      lessonId(hands.first, both: second != null),
       s.title.split(' · ').last,
       hands.length == 2 ? '深绿是右手，赭色是左手。上下对齐的音一起按。' : first.action,
       s,
@@ -190,21 +200,50 @@ class KeyboardStudy {
     ];
   }
 
-  KeyboardStudy onlyBar(int number) {
-    final selected = attacks.where((e) => e.bar == number).toList();
-    if (selected.isEmpty) throw ArgumentError('小节没有起音');
+  KeyboardStudy onlyBar(int number) => onlyBars(number, number);
+
+  KeyboardStudy onlyBars(int first, int last) {
+    if (first > last ||
+        (bars != null && (first < bars!.$1 || last > bars!.$2)) ||
+        !score.allNotes.any((n) => n.measureNumber == first) ||
+        !score.allNotes.any((n) => n.measureNumber == last)) {
+      throw ArgumentError('小节范围无效');
+    }
+    final selected = attacks.where((a) => a.bar >= first && a.bar <= last);
+    if (selected.isEmpty) throw ArgumentError('所选小节没有起音');
     return KeyboardStudy._(
       id,
       title,
       hint,
       score,
       track,
-      selected,
+      List.unmodifiable(selected),
       low,
       high,
-      number,
+      (first, last),
       hands,
     );
+  }
+
+  KeyboardStudy? get focus {
+    if (hands.isEmpty || bars != null) return null;
+    final (first, last) = hands.first.focus;
+    return onlyBars(first, last);
+  }
+
+  /// A listening view only. Build the cursor and track from the same hand
+  /// so asynchronous entries are preserved independently of the treble line.
+  KeyboardStudy? handDemo({required bool leftHand}) {
+    final hand = hands.where((h) => h.leftHand == leftHand).firstOrNull;
+    final end = until;
+    if (hand == null ||
+        !hand.score.allNotes.any(
+          (n) => !n.isRest && n.startBeat >= from && n.startBeat < end,
+        )) {
+      return null;
+    }
+    final solo = KeyboardStudy.lesson(hand);
+    return bars == null ? solo : solo.onlyBars(bars!.$1, bars!.$2);
   }
 
   static List<KeyboardStudy> chords() {

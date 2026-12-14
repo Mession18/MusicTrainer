@@ -48,49 +48,51 @@ Future<void> _open(WidgetTester tester, Instrument kind) async {
 
 void main() {
   for (final kind in [Instrument.violin, Instrument.viola, Instrument.piano]) {
-    testWidgets(
-      '${kind.name} stage six opens lesson 24 at the marked slow excerpt',
-      (tester) async {
-        final h = PracticeHistoryManager.forInstrument(kind);
-        final lesson = h.lessons.last;
-        final saved = PracticeBookmark.forInstrument(kind);
-        addTearDown(() => saved.value = null);
-        await _open(tester, kind);
-        await tester.tap(find.text('课程').last);
-        await tester.pumpAndSettle();
-        final last = find.byType(ChoiceChip).last;
-        await tester.ensureVisible(last);
-        await tester.tap(last);
-        await tester.pumpAndSettle();
-        Future<void> open(String text) async {
-          final item = find.text(text);
-          await tester.scrollUntilVisible(
-            item,
-            250,
-            scrollable: find.byType(Scrollable).first,
+    for (final number in [24, 36]) {
+      testWidgets(
+        '${kind.name} opens lesson $number at the marked slow excerpt',
+        (tester) async {
+          final h = PracticeHistoryManager.forInstrument(kind);
+          final lesson = h.lessons[number - 1];
+          final saved = PracticeBookmark.forInstrument(kind);
+          addTearDown(() => saved.value = null);
+          await _open(tester, kind);
+          await tester.tap(find.text('课程').last);
+          await tester.pumpAndSettle();
+          final last = find.byType(ChoiceChip).at(number ~/ 4 - 1);
+          await tester.ensureVisible(last);
+          await tester.pumpAndSettle();
+          await tester.tap(last);
+          await tester.pumpAndSettle();
+          Future<void> open(String text) async {
+            final item = find.text(text);
+            await tester.scrollUntilVisible(
+              item,
+              250,
+              scrollable: find.byType(Scrollable).first,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(item);
+            await tester.pumpAndSettle();
+          }
+
+          await open(lesson.score.title);
+          await open('听慢速示范');
+          final exercise = tester.widget<PracticeScreen>(
+            find.byType(PracticeScreen),
           );
-          await tester.pumpAndSettle();
-          await tester.tap(item);
-          await tester.pumpAndSettle();
-        }
-
-        await open(lesson.score.title);
-        await open('听慢速示范');
-        final exercise = tester.widget<PracticeScreen>(
-          find.byType(PracticeScreen),
-        );
-        expect(exercise.initialScore, same(lesson.score));
-        expect(exercise.initialMode, PracticeMode.demo);
-        expect(exercise.initialTempo, lesson.score.tempoBpm * .75);
-        expect((
-          exercise.initialRangeStart,
-          exercise.initialRangeEnd,
-        ), lesson.focusRange);
-        expect(exercise.initialIndex, lesson.focusRange.$1);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
-    );
-
+          expect(exercise.initialScore, same(lesson.score));
+          expect(exercise.initialMode, PracticeMode.demo);
+          expect(exercise.initialTempo, lesson.score.tempoBpm * .75);
+          expect((
+            exercise.initialRangeStart,
+            exercise.initialRangeEnd,
+          ), lesson.focusRange);
+          expect(exercise.initialIndex, lesson.focusRange.$1);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
     testWidgets(
       '${kind.name} promotes an unfinished lesson only after a complete pass',
       (tester) async {

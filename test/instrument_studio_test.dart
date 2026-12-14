@@ -112,15 +112,15 @@ void main() {
   const studios = [Instrument.violin, Instrument.viola, Instrument.piano];
   for (final kind in studios) {
     test(
-      '${kind.name}: all 24 lessons have usable pitch, clef, rhythm and positions',
+      '${kind.name}: all 36 lessons have usable pitch, clef, rhythm and positions',
       () {
         final lessons = studioLessons(kind);
-        expect(lessons.length, 24);
-        expect(lessons.map((l) => l.score.id).toSet(), hasLength(24));
+        expect(lessons.length, 36);
+        expect(lessons.map((l) => l.score.id).toSet(), hasLength(36));
         for (final l in lessons) {
           final s = l.score;
           expect(s.instrument, kind);
-          expect(l.theory, inInclusiveRange(1, 4));
+          expect(l.theory, inInclusiveRange(1, 10));
           double beat = 0;
           for (final m in s.measures) {
             final start = beat;
@@ -141,7 +141,14 @@ void main() {
               if (kind.isKeyboard) {
                 expect(l.fingering(n), isNotNull);
               } else {
-                expect(kind.placement(n.midi), isNotNull);
+                expect(
+                  kind.placement(
+                    n.midi,
+                    preferredString: n.studioString,
+                    position: n.studioPosition,
+                  ),
+                  isNotNull,
+                );
               }
             }
             expect(beat - start, m.durationBeats);
@@ -168,7 +175,11 @@ void main() {
         await t.tap(find.text('课程').last);
         await t.pumpAndSettle();
         final lesson = find.text(studioLessons(kind).first.score.title).first;
-        await t.ensureVisible(lesson);
+        await t.scrollUntilVisible(
+          lesson,
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
         await t.pumpAndSettle();
         await t.tap(lesson);
         await t.pumpAndSettle();

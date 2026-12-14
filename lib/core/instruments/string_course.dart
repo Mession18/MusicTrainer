@@ -1,7 +1,7 @@
 part of 'lessons.dart';
 
 // The two courses use the same skill sequence but are written for their
-// respective clefs, strings and comfortable first-position ranges.
+// respective clefs and strings. Lessons 9–24 stay in first position.
 // @1 selects the second string from the bottom at a unison.
 List<StudioLesson> _stringCourse(Instrument kind) {
   assert(kind == Instrument.violin || kind == Instrument.viola);
@@ -622,5 +622,6 @@ List<StudioLesson> _stringCourse(Instrument kind) {
         },
       ),
     ],
+    ..._stringAdvancedCourse(kind),
   ];
 }

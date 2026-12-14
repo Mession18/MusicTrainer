@@ -23,6 +23,21 @@ flutter test test/acoustic_feedback_test.dart test/book_three_phrases_test.dart 
 
 测试包括合成信号的音准误差、长音和重复音的波形、休止与循环边界、播放器取消和恢复、权限弹窗期间退出、原生录音流中断、回听的长度与清除。模拟录音流走实际音高分析代码。测试无法代替手机扬声器、蓝牙路由和真实琴声的听感检查。
 
+## v2.3.0 换把、分句和钢琴分手示范
+
+```sh
+flutter test test/string_advanced_test.dart test/piano_course_test.dart test/targeted_review_test.dart
+flutter test test/studio_phrases_test.dart test/studio_workshop_test.dart test/studio_continuity_test.dart
+flutter test test/keyboard_focus_test.dart test/keyboard_run_test.dart test/keyboard_practice_widget_test.dart
+```
+
+- 测试覆盖三种乐器全部 254 句的分段、休止、连接点和难点。核对弦乐变换把位、同音换弦、钢琴穿指、六八拍与组合键输入。按弦奏出的邻弦空弦音高，演奏处理仍按指法判断。钢琴单手示范使用该手的时间线，保留开头休止。
+- Android API 37 临时模拟器覆盖安装 v2.2.0 → v2.3.0。小提琴第 25 课选第一句、65% 示范，播放器显示 36.4 BPM。中提琴在 G 弦切换第一把位三指和第三把位一指，均显示 C4、261.6 Hz。重开后能恢复分句选择与独立自查。
+- 钢琴《晚风回旋曲》选第 13–17 小节，单听左手时光标随左手前进，系统有活动播放轨道。改为第 3–5 小节显示 9 组，回到全曲恢复 66 BPM、65 组。通过 Android 系统虚拟 MIDI 端口给第 13–17 小节输入 22 次按键和松键，逐组报告为 16/16 组首次正确。离开页面后端口关闭。测试未评判真人节奏。
+- [三段试听](https://github.com/Mession18/MusicTrainer/releases/download/v2.3.0/MusicTrainer-Advanced.mp3)由应用离线采样生成。原速演奏三首进阶小品各自最后 12 小节，保留收束，分段调节电平并留白。文件 98 秒，真峰值 −3.1 dBTP。SHA-256 为 `06ec7f55a5ef7a7024649b4c591808d5a51be7a93641f0946524b298fea76700`。
+
+模拟器关闭宿主音频，以上检查涵盖渲染、路由和输入。仍需在目标手机上比对实体 MIDI 键盘、扬声器与耳机，测试实琴弱音、换把、爆音、麦克风串音及设备延迟。
+
 ## v2.2.0 乐理与专项训练
 
 ```sh

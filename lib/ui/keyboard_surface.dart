@@ -217,10 +217,12 @@ class _TwoStaves extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final count = study.hands.length;
-    final scale = math.min(size.height / (count * 132), size.width / 420);
+    // Leave room for the finger number above the left hand's E4 ledger lines.
+    const row = 144.0;
+    final scale = math.min(size.height / (count * row), size.width / 420);
     final width = size.width / scale - 20;
     canvas.save();
-    canvas.translate(10 * scale, (size.height - count * 132 * scale) / 2);
+    canvas.translate(10 * scale, (size.height - count * row * scale) / 2);
     canvas.scale(scale);
     for (final (i, hand) in study.hands.indexed) {
       final s = hand.score;
@@ -233,7 +235,7 @@ class _TwoStaves extends CustomPainter {
         activeNoteIndex: active?.id ?? -1,
       );
       canvas.save();
-      canvas.translate(0, i * 132 + 42 - ScoreCanvasPainter.staffTop);
+      canvas.translate(0, i * row + 54 - ScoreCanvasPainter.staffTop);
       painter.drawHandBar(canvas, bar, width);
       canvas.restore();
     }

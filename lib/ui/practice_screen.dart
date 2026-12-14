@@ -152,14 +152,16 @@ class _PracticeScreenState extends State<PracticeScreen>
     }
   }
 
-  late final PhrasePlan? _plan = PhrasePlan.forScore(score);
+  late final PhrasePlan? _plan = _lesson == null
+      ? PhrasePlan.forScore(score)
+      : PhrasePlan.forStudio(score);
   PracticePhrase? get _phrase => _plan?.match(options.start, options.end);
   bool get _whole => options.start == 0 && options.end == notes.length - 1;
   bool _showBows = true;
   int? _markedStart;
   List<BowMark>? _cachedMarks;
   List<BowMark>? get _marks {
-    if (!_showBows || _plan == null) return null;
+    if (!_showBows || _plan == null || _plan.marks.isEmpty) return null;
     if (_markedStart != options.start) {
       _cachedMarks = _plan.startingAt(options.start);
       _markedStart = options.start;
@@ -781,9 +783,12 @@ class _PracticeScreenState extends State<PracticeScreen>
       plan: plan,
       selected: _whole ? 0 : _phrase?.number,
       showBows: _showBows,
-      onBowsChanged: (value) {
-        if (mounted) setState(() => _showBows = value);
-      },
+      profile: _history,
+      onBowsChanged: plan.marks.isEmpty
+          ? null
+          : (value) {
+              if (mounted) setState(() => _showBows = value);
+            },
     );
     if (mounted && n != null) {
       _selectPhrase(n == 0 ? null : plan.phrases[n - 1]);
@@ -1037,7 +1042,18 @@ class _PracticeScreenState extends State<PracticeScreen>
   Widget _target() {
     final f = target.recommendedFingering;
     final ex = target.expression;
+    ScoreNote? previous;
+    if (target.isStoppedOn(kind)) {
+      for (int i = index - 1; i >= options.start; i--) {
+        if (notes[i].isStoppedOn(kind)) {
+          previous = notes[i];
+          break;
+        }
+      }
+    }
     final marks = [
+      if (previous != null && previous.shiftsTo(target, kind))
+        target.studioPosition == 3 ? '换到三把位' : '回到一把位',
       if (ex.dynamicMark != null) ex.dynamicMark!,
       if (ex.hairpin != 0) ex.hairpin > 0 ? '渐强' : '渐弱',
       if (ex.slurFromPrevious || ex.slurToNext) keys ? '连奏' : '连弓',
@@ -1059,7 +1075,11 @@ class _PracticeScreenState extends State<PracticeScreen>
           };
     final location = kind != Instrument.cello && !target.isRest
         ? _lesson?.fingering(target) ??
-              kind.guide(target.midi, preferredString: target.studioString)
+              kind.guide(
+                target.midi,
+                preferredString: target.studioString,
+                position: target.studioPosition,
+              )
         : f == null
         ? (target.isRest ? '按谱休止' : '对照乐谱')
         : '${stringName(f.string.name)} · ${f.finger.number == 0
@@ -1163,6 +1183,7 @@ class _PracticeScreenState extends State<PracticeScreen>
                             .placement(
                               target.midi,
                               preferredString: target.studioString,
+                              position: target.studioPosition,
                             )
                             ?.offset ==
                         0,
@@ -1239,6 +1260,7 @@ class _PracticeScreenState extends State<PracticeScreen>
           midi: target.isRest ? null : target.midi,
           writtenName: target.isRest ? null : target.displayName,
           preferredString: target.studioString,
+          position: target.studioPosition,
           onPlay: busy ? null : (midi) => preview(midi, instrument: kind),
         )
       : CelloFingerboardWidget(

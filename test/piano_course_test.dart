@@ -16,13 +16,13 @@ void main() {
   List<ScoreNote> notes(int n) => course(n).score.allNotes;
   final pairs = [
     for (int n = 1; n <= 4; n++) (n, n + 4),
-    for (int n = 9; n <= 23; n += 2) (n, n + 1),
+    for (int n = 9; n <= 35; n += 2) (n, n + 1),
   ];
 
   test(
-    'six stages keep the original IDs and pair twelve independent hands',
+    'nine stages keep the original IDs and pair eighteen two-hand studies',
     () {
-      expect(lessons, hasLength(24));
+      expect(lessons, hasLength(36));
       for (final (a, b) in pairs) {
         final upper = course(a), lower = course(b);
         expect(upper.leftHand, isFalse);
@@ -178,6 +178,104 @@ void main() {
       }
     },
   );
+
+  test('opposite scales cross fingers together and stay on separate keys', () {
+    final high = notes(25), low = notes(26);
+    for (int i = 0; i < 12; i++) {
+      expect(high[i].startBeat, low[i].startBeat);
+      expect(high[i].pianoFinger, low[i].pianoFinger);
+      if (i == 0) continue;
+      expect(
+        (high[i].midi - high[i - 1].midi).sign,
+        -(low[i].midi - low[i - 1].midi).sign,
+      );
+    }
+    expect(high[6].midi - low[6].midi, 24);
+    expect(high.skip(9).take(3).map((n) => (n.noteName, n.pianoFinger)), [
+      ('G', 2),
+      ('F', 1),
+      ('E', 3),
+    ]);
+    expect(low.skip(9).take(3).map((n) => (n.noteName, n.pianoFinger)), [
+      ('F', 2),
+      ('G', 1),
+      ('A', 3),
+    ]);
+    expect(high.last.midi - low.last.midi, 12);
+  });
+
+  test('syncopations trade hands while the other keeps four short beats', () {
+    for (final bar in [1, 2, 5, 6]) {
+      final lead = course(bar < 5 ? 27 : 28).score.measures[bar - 1];
+      final pulse = course(bar < 5 ? 28 : 27).score.measures[bar - 1];
+      expect(lead.notes.first.isRest, isTrue);
+      expect(lead.notes.map((n) => n.durationBeats), [.5, 1, .5, 2]);
+      expect(pulse.notes, hasLength(4));
+      for (final n in pulse.notes) {
+        expect(n.expression.staccato, isTrue);
+        expect(n.durationBeats, 1);
+      }
+    }
+  });
+
+  test(
+    'Alberti bass and broken C major inversions match the listening guide',
+    () {
+      for (final m in course(30).score.measures.take(11)) {
+        final pitches = m.notes.map((n) => n.midi).toList();
+        expect(pitches[0], lessThan(pitches[2]));
+        expect(pitches[2], lessThan(pitches[1]));
+        expect(pitches[1], pitches[3]);
+        expect(m.notes.map((n) => n.durationBeats), everyElement(.5));
+      }
+      expect(notes(32).take(9).map((n) => n.midi), [
+        48,
+        52,
+        55,
+        52,
+        55,
+        60,
+        55,
+        60,
+        64,
+      ]);
+      expect(notes(32).take(9).map((n) => n.pianoFinger).join(), '531531521');
+    },
+  );
+
+  test('three-bar imitation follows a bar later, then the leader switches', () {
+    final upper = course(33).score.measures, lower = course(34).score.measures;
+    for (final (first, second) in [(0, 1), (5, 4)]) {
+      for (int i = 0; i < 3; i++) {
+        final r = upper[first + i], l = lower[second + i];
+        expect(
+          r.notes.map((n) => (n.midi, n.durationBeats)),
+          l.notes.map((n) => (n.midi + 12, n.durationBeats)),
+        );
+      }
+    }
+  });
+
+  test('the rondo writes out ABACA and restores the lead at bar 17', () {
+    for (final n in [35, 36]) {
+      final bars = course(n).score.measures;
+      expect(bars, hasLength(20));
+      expect(course(n).focus, (13, 17));
+      List<(int, int?, double)> section(int start) => bars
+          .skip(start - 1)
+          .take(4)
+          .expand((m) => m.notes)
+          .map((note) => (note.midi, note.pianoFinger, note.durationBeats))
+          .toList();
+      expect(section(9), section(1));
+      expect(section(17), section(1));
+      expect(section(5), isNot(section(1)));
+      expect(section(13), isNot(section(1)));
+      expect(section(13), isNot(section(5)));
+      expect(bars[12].notes.first.expression.dynamicMark, n == 35 ? 'p' : 'mf');
+      expect(bars[16].notes.first.expression.dynamicMark, n == 35 ? 'mf' : 'p');
+    }
+  });
 
   test(
     'every piano part sounds identical as solo or as the other lesson’s full-volume companion',

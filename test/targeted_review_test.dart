@@ -1,3 +1,5 @@
+import 'package:cello_practice/core/instruments/instrument.dart';
+import 'package:cello_practice/core/instruments/lessons.dart';
 import 'package:cello_practice/core/score/companion_scores.dart';
 import 'package:cello_practice/core/score/note_evidence.dart';
 import 'package:cello_practice/core/score/phrase_plan.dart';
@@ -49,6 +51,57 @@ PracticeDiagnosticReport _crossing() {
 }
 
 void main() {
+  test(
+    'Piano hand changes point to the marked thumb crossing only when heard',
+    () {
+      final s = studioLessons(Instrument.piano)[8].score;
+      final p = PhrasePlan.forStudio(s).phrases.first;
+      final (a, b) = p.connection!;
+      _play(s.allNotes[a]);
+      expect(_report(s, start: a, end: b).transition, isNull);
+      _play(s.allNotes[b], cents: -25);
+      final report = _report(s, start: a, end: b);
+      expect(report.transition!.title, contains('右手衔接'));
+      expect(report.transition!.tip, contains('掌下'));
+      expect(_report(s, start: a, end: b, guided: true).transition, isNull);
+    },
+  );
+  for (final kind in [Instrument.violin, Instrument.viola]) {
+    test(
+      '${kind.name} third-position unison against an open string is not a shift',
+      () {
+        final lessons = studioLessons(kind);
+        final s = lessons[25].score;
+        final notes = s.allNotes;
+        _play(notes[1]);
+        _play(notes[2], cents: 22);
+        final change = _report(s, start: 1, end: 2).transition!;
+        expect(change.title, contains('同音换弦'));
+        expect(change.tip, contains('三把位二指'));
+        final shifted = lessons.skip(24).map((l) => l.score).firstWhere((
+          score,
+        ) {
+          final line = score.allNotes;
+          for (int i = 1; i < line.length; i++) {
+            if (line[i - 1].shiftsTo(line[i], kind)) return true;
+          }
+          return false;
+        });
+        final line = shifted.allNotes;
+        final j = line.indexWhere(
+          (note) => note.id > 0 && line[note.id - 1].shiftsTo(note, kind),
+        );
+        _play(line[j - 1]);
+        _play(line[j], cents: -21);
+        final pair = _report(shifted, start: j - 1, end: j).transition!;
+        expect(
+          pair.title,
+          contains(line[j].studioPosition == 3 ? '换到三把位' : '回到一把位'),
+        );
+        expect(pair.tip, contains(line[j].displayName));
+      },
+    );
+  }
   test(
     'a measured timing issue takes priority over small pitch deviations',
     () {

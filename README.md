@@ -1,21 +1,36 @@
 # MusicTrainer · 音乐教学与陪练
 
-[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v2.2.0（构建号 13） · [开发计划与验证范围](docs/roadmap.md) · [代码许可证](LICENSE)
+[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v2.3.0（构建号 14） · [开发计划与验证范围](docs/roadmap.md) · [代码许可证](LICENSE)
 
 在首页左上角点当前乐器名，切换大提琴、小提琴、中提琴、钢琴或乐理。重开应用会回到上次选择的方向。四种乐器分别保存选曲、练习位置、记录和每日计划，也能导入[自己的 MuseScore、MusicXML 或 MIDI 文件](#曲谱导入)。旧版大提琴档案和曲谱留在原目录。
 
 | 学习方向 | 从哪里开始 |
 | --- | --- |
 | 大提琴 | 6 阶 24 课和[十册伴学](docs/suzuki.md)。可以从空弦长弓起步，也可以直接按曲目选一句练。 |
-| [小提琴](docs/string-course.md) | 6 阶 24 课。从高音谱号与四根空弦练到换弦、半音、连弓和《晨光进行曲》。另有 48 份音阶、琶音练习。 |
-| [中提琴](docs/string-course.md) | 6 阶 24 课。从中音谱号第三线的中央 C 练到低二指与高二指、四指与空弦的选择和《四弦庆典》。另有 48 份音阶、琶音练习。 |
-| [钢琴](docs/piano-course.md) | 6 阶 24 课，左右手各 12 课，可配成 12 首双手练习。另有 5 组双音与和弦练习。可点屏幕琴键，也可连接 [Android MIDI 键盘](docs/midi-keyboard.md)。 |
+| [小提琴](docs/string-course.md) | 9 阶 36 课。从高音谱号与四根空弦练到连弓、第三把位与《穿过云层》。另有 48 份音阶、琶音练习。 |
+| [中提琴](docs/string-course.md) | 9 阶 36 课。从中音谱号第三线的中央 C 练到同音换指、低弦换把与《潮来潮往》。另有 48 份音阶、琶音练习。 |
+| [钢琴](docs/piano-course.md) | 9 阶 36 课，左右手各 18 课，可配成 18 组双手练习。另有 5 组双音与和弦练习。可点屏幕琴键，也可连接 [Android MIDI 键盘](docs/midi-keyboard.md)。 |
 | [乐理](docs/theory.md) | 10 阶 36 课、204 道课内题和 20 个随机训练专项。含课程讲解与有声示范、起点测评、阶段测验和间隔复习。 |
 
 <p>
   <img src="docs/screens/directions.png" width="235" alt="首页选择学习方向">
   <img src="docs/screens/violin.png" width="235" alt="小提琴课程与每日任务">
   <img src="docs/screens/theory.png" width="235" alt="乐理看谱答题与正确音回听">
+</p>
+
+## 先练一句
+
+[试听三首进阶小品](https://github.com/Mession18/MusicTrainer/releases/download/v2.3.0/MusicTrainer-Advanced.mp3) · 00:00 小提琴《穿过云层》 · 00:37 中提琴《潮来潮往》 · 01:16 钢琴双手《晚风回旋曲》
+
+小提琴、中提琴和钢琴共 108 课，分为 [254 个练习乐句](docs/studio-workshop.md)。初学者先到「课程 → 课前准备」，照着做四个动作，再点指板或琴键找音。已经在学的可以直接试下面两节课。
+
+- **同一个音，换一个把位**。在弦乐第 25 课点「分句精练」，试听第一句的起音和落点。利用休止把三指换成一指，听换把前后的音高是否一致。点「只练这两音」试一次，再选 75% 跟拍循环。
+- **左手领唱，右手接回主题**。在钢琴第 35 课点「双手慢练重点段」，先只听左手，再听双手。第 17 小节回到主题，试试不看琴键提示能否同时落键。
+
+<p>
+  <img src="docs/screens/violin-phrase.png" width="235" alt="小提琴分句精练与换把落点">
+  <img src="docs/screens/viola-third.png" width="235" alt="中提琴第三把位一指核对中央 C">
+  <img src="docs/screens/piano-focus.png" width="235" alt="钢琴双手重点段及上下声部指号">
 </p>
 
 ## 先试试听音和读谱
@@ -36,7 +51,7 @@
   <img src="docs/screens/sight-dual.png" width="235" alt="次中音谱号两小节跟拍视奏与键盘">
 </p>
 
-## 试一节新课
+## 复习第六阶和导入练习谱
 
 [试听三首课内乐曲](https://github.com/Mession18/MusicTrainer/releases/download/v2.1.0/MusicTrainer-Studios.mp3)。开头是小提琴《晨光进行曲》，约第 23 秒是中提琴《四弦庆典》，第 48 秒是钢琴《林间列车》。三段均由应用离线音源演奏，选自第 9–16 小节。
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/audio/note_converter.dart';
 import '../core/instruments/instrument.dart';
 import '../core/instruments/lessons.dart';
+import '../core/instruments/keyboard_study.dart';
 import '../core/score/daily_plan_store.dart';
 import '../core/score/practice_bookmark.dart';
 import '../core/score/practice_history_manager.dart';
@@ -11,6 +12,8 @@ import '../theory/theory_screen.dart';
 import 'audio_page.dart';
 import 'import_score_screen.dart';
 import 'instrument_map.dart';
+import 'studio_workshop.dart';
+import '../core/score/phrase_plan.dart';
 import 'practice_screen.dart';
 import 'sheet_music_painter.dart';
 import 'string_scales_screen.dart';
@@ -182,24 +185,62 @@ class _StudioScreenState extends State<StudioScreen> {
   }
 
   List<String> get _names => kind.isKeyboard
-      ? const ['右手五指位', '左手五指位', '音阶与穿指', '旋律与伴奏', '对答与节奏', '合奏小品']
-      : const ['空弦与按指', '节奏与短句', '进阶手型', '运弓与节奏', '音阶与和声', '原创小曲'];
+      ? const [
+          '右手五指位',
+          '左手五指位',
+          '音阶与穿指',
+          '旋律与伴奏',
+          '对答与节奏',
+          '合奏小品',
+          '双手独立',
+          '和声与织体',
+          '进阶小品',
+        ]
+      : const [
+          '空弦与按指',
+          '节奏与短句',
+          '进阶手型',
+          '运弓与节奏',
+          '音阶与和声',
+          '原创小曲',
+          '三把位入门',
+          '换把与乐句',
+          '进阶小品',
+        ];
   List<Widget> _course() {
     final lessons = history.lessons;
     final done = lessons
         .map((l) => history.records.any((r) => _passed(r, l.score)))
         .toList();
     final recommended = done.indexOf(false);
-    final stage = _stage ?? (recommended < 0 ? 5 : recommended ~/ 4);
+    final stage =
+        _stage ?? (recommended < 0 ? _names.length - 1 : recommended ~/ 4);
     return [
-      Text('${kind.label} · 6 阶 ${lessons.length} 课', style: _heading),
-      const SizedBox(height: 12),
+      Text(
+        '${kind.label} · ${_names.length} 阶 ${lessons.length} 课',
+        style: _heading,
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          icon: const Icon(Icons.tips_and_updates_outlined, size: 19),
+          onPressed: () => _open(
+            StudioPrimer(
+              kind: kind,
+              firstLesson: () => _LessonDetail(lesson: lessons.first),
+            ),
+          ),
+          label: Text(kind.isKeyboard ? '课前准备 · 坐姿与落键' : '课前准备 · 持琴与运弓'),
+        ),
+      ),
       Wrap(
         spacing: 6,
         runSpacing: 4,
         children: [
           for (final (i, label) in _names.indexed)
             ChoiceChip(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
               showCheckmark: false,
               selected: i == stage,
               selectedColor: _mint,
@@ -218,7 +259,7 @@ class _StudioScreenState extends State<StudioScreen> {
       ),
       const SizedBox(height: 10),
       for (var i = stage * 4; i < stage * 4 + 4; i++) _lesson(lessons[i], i),
-      if (stage < 5)
+      if (stage + 1 < _names.length)
         OutlinedButton(
           onPressed: () => setState(() => _stage = stage + 1),
           child: Text('下一阶 · ${_names[stage + 1]}'),
@@ -229,6 +270,21 @@ class _StudioScreenState extends State<StudioScreen> {
 
   Widget _lesson(StudioLesson l, int index) {
     final complete = history.records.any((r) => _passed(r, l.score));
+    final phrases = PhrasePlan.forStudio(l.score).phrases;
+    final checked = phrases
+        .where((p) => history.reviewed(p.reviewKey(l.score.id)))
+        .length;
+    final progress = [
+      if (checked > 0) '自查 $checked/${phrases.length} 句',
+      if (kind.isKeyboard)
+        for (final both in [false, true])
+          if (KeyboardProgress.shared.result(
+                KeyboardStudy.lessonId(l, both: both),
+                timed: true,
+              )
+              case final record?)
+            '${both ? "双手" : "单手"}键盘最佳 ${record.best}%',
+    ];
     return Card(
       margin: const EdgeInsets.only(bottom: 9),
       child: ListTile(
@@ -242,7 +298,10 @@ class _StudioScreenState extends State<StudioScreen> {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         subtitle: Text(
-          '${l.score.measures.length} 小节 · ${l.score.tempoBpm.round()} BPM${complete ? " · 已完整跟拍" : ""}',
+          [
+            '${l.score.measures.length} 小节 · ${l.score.tempoBpm.round()} BPM${complete ? " · 已完整跟拍" : ""}',
+            if (progress.isNotEmpty) progress.join(' · '),
+          ].join('\n'),
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => _open(_LessonDetail(lesson: l)),
@@ -508,7 +567,7 @@ class _StudioScreenState extends State<StudioScreen> {
             ),
             if (done > 0)
               Text(
-                done == history.lessons.length ? '成就 · 六阶通关' : '成就 · 第一次完整跟拍',
+                done == history.lessons.length ? '成就 · 九阶通关' : '成就 · 第一次完整跟拍',
               ),
           ],
         ),
@@ -599,7 +658,11 @@ class _StudioScreenState extends State<StudioScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
           child: ListenableBuilder(
-            listenable: Listenable.merge([saved, daily]),
+            listenable: Listenable.merge([
+              saved,
+              daily,
+              if (kind.isKeyboard) KeyboardProgress.shared,
+            ]),
             builder: (context, _) => ListView(
               key: ValueKey(tab),
               padding: const EdgeInsets.fromLTRB(18, 10, 18, 32),
@@ -617,7 +680,7 @@ class _StudioScreenState extends State<StudioScreen> {
                       ),
                       title: Text(kind.isKeyboard ? '键盘定位与听音' : '空弦调音与指距'),
                       subtitle: Text(
-                        kind.isKeyboard ? '点键试听，用麦克风检查单音' : '听参考音，再检查空弦音准',
+                        kind.isKeyboard ? '点键试听，用麦克风检查单音' : '核对空弦，比较一、三把位指法',
                       ),
                       onTap: () => _open(_Reference(kind: kind)),
                     ),
@@ -666,6 +729,7 @@ class _LessonDetail extends StatelessWidget {
     final piano = s.instrument.isKeyboard;
     final lessons = PracticeHistoryManager.forInstrument(s.instrument).lessons;
     final i = lessons.indexOf(lesson);
+    final plan = PhrasePlan.forStudio(s);
     void practice(
       PracticeMode mode, {
       bool focus = false,
@@ -735,6 +799,30 @@ class _LessonDetail extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                Material(
+                  color: _mint,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    leading: const Icon(Icons.queue_music_rounded, color: _ink),
+                    title: Text(
+                      '分句精练 · ${plan.phrases.length} 句',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: _ink,
+                      ),
+                    ),
+                    subtitle: Text(piano ? '拆开练指法，再合手对拍' : '练两音衔接，再连成整句'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            StudioWorkshop(lesson: lesson, plan: plan),
+                      ),
+                    ),
+                  ),
                 ),
                 if (piano) ...[
                   const SizedBox(height: 12),
@@ -809,6 +897,27 @@ class _LessonDetail extends StatelessWidget {
                                 practice(PracticeMode.tempoFollow, focus: true),
                             child: const Text('75% 循环'),
                           ),
+                          if (piano)
+                            TextButton.icon(
+                              onPressed: () => playLessonOnKeys(
+                                context,
+                                lesson,
+                                focus: true,
+                              ),
+                              icon: const Icon(Icons.piano_outlined),
+                              label: const Text('单手慢练重点段'),
+                            ),
+                          if (piano)
+                            TextButton.icon(
+                              onPressed: () => playLessonOnKeys(
+                                context,
+                                lesson,
+                                both: true,
+                                focus: true,
+                              ),
+                              icon: const Icon(Icons.piano),
+                              label: const Text('双手慢练重点段'),
+                            ),
                         ],
                       ),
                     ],
@@ -838,6 +947,7 @@ class _LessonDetail extends StatelessWidget {
                   icon: const Icon(Icons.school_outlined),
                   label: const Text('学习相关乐理'),
                 ),
+                LessonLabs(lesson: lesson),
                 if (i >= 0 && i + 1 < lessons.length)
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).pushReplacement(
@@ -867,6 +977,7 @@ class _Reference extends StatefulWidget {
 class _ReferenceState extends State<_Reference> with AudioPage<_Reference> {
   late int target = widget.kind.isKeyboard ? 60 : widget.kind.openStrings[1];
   int? _string;
+  int _position = 1;
   NoteInfo? heard;
   @override
   void onPitch(NoteInfo? value) => setState(
@@ -899,8 +1010,40 @@ class _ReferenceState extends State<_Reference> with AudioPage<_Reference> {
         child: ListView(
           padding: const EdgeInsets.all(18),
           children: [
+            if (!kind.isKeyboard) ...[
+              SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('一把位')),
+                  ButtonSegment(value: 3, label: Text('三把位')),
+                ],
+                selected: {_position},
+                onSelectionChanged: (selection) {
+                  final string =
+                      _string ??
+                      kind.placement(target, position: _position)?.string ??
+                      1;
+                  releaseAudio();
+                  setState(() {
+                    _string = string;
+                    _position = selection.single;
+                    final root = kind.openStrings[string];
+                    // Keep the same string and note when switching frames.
+                    target = target.clamp(
+                      root + (_position == 3 ? 5 : 0),
+                      root + (_position == 3 ? 11 : 7),
+                    );
+                    heard = null;
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
             Text(
-              kind.isKeyboard ? '点击琴键试听' : '左列为空弦，每向右一格升半音',
+              kind.isKeyboard
+                  ? '点击琴键试听'
+                  : _position == 3
+                  ? '弦名右侧从一指开始，每格升半音'
+                  : '左列为空弦，每向右一格升半音',
               style: _heading,
             ),
             const SizedBox(height: 18),
@@ -909,6 +1052,7 @@ class _ReferenceState extends State<_Reference> with AudioPage<_Reference> {
               midi: target,
               onPlay: select,
               preferredString: _string,
+              position: _position,
               onStringPlay: (midi, string) => select(midi, string: string),
             ),
             if (kind.isKeyboard)
@@ -930,7 +1074,11 @@ class _ReferenceState extends State<_Reference> with AudioPage<_Reference> {
               '${midiLabel(target, kind)} · ${NoteConverter.midiToFrequency(target).toStringAsFixed(1)} Hz',
               style: _heading,
             ),
-            Text(kind.guide(target, preferredString: _string)),
+            Text(
+              kind.guide(target, preferredString: _string, position: _position),
+            ),
+            if (_position == 3)
+              const Text('同一根弦上，三把位一指可以接替一把位三指。切换把位，比较同音的两种指法。', style: _sub),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: () => select(target, string: _string),

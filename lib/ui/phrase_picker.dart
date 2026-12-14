@@ -11,9 +11,10 @@ Future<int?> pickPhrase(
   required PhrasePlan plan,
   required int? selected,
   bool showBows = true,
+  PracticeHistoryManager? profile,
   ValueChanged<bool>? onBowsChanged,
 }) {
-  final history = PracticeHistoryManager();
+  final history = profile ?? PracticeHistoryManager();
   final passes = {
     for (final p in plan.phrases) p.number: history.completePass(scoreId, p),
   };
@@ -108,13 +109,14 @@ Future<int?> pickPhrase(
                   },
                 ),
               ),
-            const Padding(
-              padding: EdgeInsets.all(8),
-              child: Text(
-                '方拱表示下弓，从弓根到弓尖。V 表示上弓，方向相反。弧线下的音用同一弓拉。弓法供参考，麦克风不判断弓向。',
-                style: TextStyle(color: Color(0xff50685e), height: 1.5),
+            if (plan.marks.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text(
+                  '方拱表示下弓，从弓根到弓尖。V 表示上弓，方向相反。弧线下的音用同一弓拉。弓法供参考，麦克风不判断弓向。',
+                  style: TextStyle(color: Color(0xff50685e), height: 1.5),
+                ),
               ),
-            ),
           ],
         ),
       ),

@@ -1,5 +1,7 @@
 import 'score_model.dart';
 
+part 'studio_phrases.dart';
+
 /// A suggested stroke in this app's practice edition. Carry connects
 /// this note to the preceding one without reversing the direction.
 enum BowMark { down, up, carry, rest }
@@ -7,14 +9,17 @@ enum BowMark { down, up, carry, rest }
 class PracticePhrase {
   final int number, start, end, firstBar, lastBar;
   final String cue;
+  final (int, int)? connection;
   const PracticePhrase(
     this.number,
     this.start,
     this.end,
     this.firstBar,
     this.lastBar,
-    this.cue,
-  );
+    this.cue, {
+    this.connection,
+  });
+  String reviewKey(String scoreId) => 'check/$scoreId/$start/$end';
   String get bars =>
       firstBar == lastBar ? '第 $firstBar 小节' : '第 $firstBar–$lastBar 小节';
 }
@@ -25,6 +30,14 @@ class PhrasePlan {
   final List<PracticePhrase> phrases;
   final List<BowMark> marks;
   const PhrasePlan._(this.phrases, this.marks);
+
+  // Only call for an identified built-in studio lesson. No inferred bow
+  // marks on these scores, which carry their own written articulations.
+  factory PhrasePlan.forStudio(MusicalScore score) => _studioPhrases(score);
+
+  /// Same movement cue in both the lesson and the post-practice report.
+  static String connectionTip(MusicalScore score, int first, int last) =>
+      _connection(score, first, last).$3;
 
   static PhrasePlan? forScore(MusicalScore score) {
     final lesson = _lessons[score.id];
@@ -136,7 +149,7 @@ class PhrasePlan {
 
   /// When practising from the middle of a slur, restore its direction.
   List<BowMark> startingAt(int first) {
-    if (marks[first] != BowMark.carry) return marks;
+    if (marks.isEmpty || marks[first] != BowMark.carry) return marks;
     var i = first;
     while (i > 0 && marks[i] == BowMark.carry) {
       i--;

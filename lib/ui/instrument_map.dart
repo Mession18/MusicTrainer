@@ -17,6 +17,7 @@ class InstrumentMap extends StatelessWidget {
     this.onPlay,
     this.writtenName,
     this.preferredString,
+    this.position = 1,
     this.onStringPlay,
   });
   final Instrument kind;
@@ -27,6 +28,7 @@ class InstrumentMap extends StatelessWidget {
       : midiLabel(pitch, kind);
   final ValueChanged<int>? onPlay;
   final int? preferredString;
+  final int position;
   final void Function(int midi, int string)? onStringPlay;
 
   @override
@@ -103,14 +105,35 @@ class InstrumentMap extends StatelessWidget {
   Widget _strings() {
     final pos = midi == null
         ? null
-        : kind.placement(midi!, preferredString: preferredString);
+        : kind.placement(
+            midi!,
+            preferredString: preferredString,
+            position: position,
+          );
     return Column(
       children: [
         for (int i = 3; i >= 0; i--)
           Expanded(
             child: Row(
               children: [
-                for (int step = 0; step < 8; step++)
+                if (position == 3)
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        '${midiLabel(kind.openStrings[i])[0]} 弦',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: _green,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                for (
+                  int step = position == 3 ? 5 : 0;
+                  step <= (position == 3 ? 11 : 7);
+                  step++
+                )
                   Expanded(
                     child: Builder(
                       builder: (context) {
@@ -121,7 +144,11 @@ class InstrumentMap extends StatelessWidget {
                           key: ValueKey('string-$i-$step'),
                           button: play != null || onPlay != null,
                           selected: hot,
-                          label: kind.guide(pitch, preferredString: i),
+                          label: kind.guide(
+                            pitch,
+                            preferredString: i,
+                            position: position,
+                          ),
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: play != null

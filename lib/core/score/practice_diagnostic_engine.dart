@@ -321,6 +321,11 @@ class PracticeDiagnosticEngine {
       title: '${a.displayName} → ${b.displayName} · $kind',
       tip: tip,
     );
+    if (score.instrument.isKeyboard) {
+      if (a.pianoFinger == null || b.pianoFinger == null) return null;
+      final hand = b.clef == ScoreClef.bass ? '左手' : '右手';
+      return pair('$hand衔接', PhrasePlan.connectionTip(score, i, i + 1));
+    }
     final bar = score.measures.firstWhere((m) => m.number == a.measureNumber);
     if (a.measureNumber != b.measureNumber &&
         (bar.isPickup ||
@@ -329,29 +334,54 @@ class PracticeDiagnosticEngine {
                     a.measureNumber))) {
       return pair('弱起接强拍', '先拍出弱起，轻拉第一音，让第二音落在下一小节第一拍。');
     }
+    if (a.shiftsTo(b, score.instrument)) {
+      final landing = score.instrument.guide(
+        b.midi,
+        preferredString: b.studioString,
+        position: b.studioPosition,
+      );
+      return pair(
+        b.studioPosition == 3 ? '换到三把位' : '回到一把位',
+        '先单独听 ${b.displayName}，再从前音减轻指压，拇指跟着手一起移动，落在 $landing。',
+      );
+    }
     if (dotted(i)) {
+      if (bar.timeSignatureNumerator == 6 &&
+          bar.timeSignatureDenominator == 8 &&
+          a.durationBeats == 1.5 &&
+          (a.startBeat - bar.startBeat) % 1.5 == 0) {
+        return pair('复拍子', '先数满三个八分音符，再在下一大拍开头换音。');
+      }
       return pair('附点节奏', '把两音分成四小格，第一音占前三格，第四格再换音。');
     }
     final from = score.instrument.placement(
       a.midi,
       preferredString: a.studioString,
+      position: a.studioPosition,
     );
     final to = score.instrument.placement(
       b.midi,
       preferredString: b.studioString,
+      position: b.studioPosition,
     );
     if (from != null && to != null && from.string != to.string) {
       final first = score.instrument.guide(
         a.midi,
         preferredString: a.studioString,
+        position: a.studioPosition,
       );
       final next = score.instrument.guide(
         b.midi,
         preferredString: b.studioString,
+        position: b.studioPosition,
       );
       return pair(
         a.midi == b.midi ? '同音换弦' : '换弦',
-        '先试$first，再试$next。${a.midi == b.midi ? "用空弦核对四指的音高。" : "换弦前先准备好右臂的高度。"}',
+        '先试$first，再试$next。${a.midi == b.midi
+            ? a.studioPosition == 3 || b.studioPosition == 3
+                  ? "对照空弦，核对三把位二指。"
+                  : "用空弦核对四指的音高。"
+            : "换弦前先准备好右臂的高度。"}',
       );
     }
     if (a.midi == b.midi && left?.string == right?.string) {
@@ -752,11 +782,7 @@ class PracticeDiagnosticEngine {
       suggestedEndIndex: b,
       focusText: focusText,
       focusTip: focusTip,
-      transition:
-          score.instrument.isKeyboard ||
-              waitForPitch ||
-              focus == null ||
-              clearErrors.isEmpty
+      transition: waitForPitch || focus == null || clearErrors.isEmpty
           ? null
           : _transition(score, focus, start, end),
       checkTuning: checkTuning,

@@ -178,6 +178,20 @@ void main() {
     expect(lines.attacks[2].keys, {67, 55});
   });
 
+  test('offbeat hand entry keeps the beat clear of held notes', () {
+    final study = KeyboardStudy.lesson(catalog[26], catalog[27]);
+    final bar = study.attacks.where((a) => a.bar == 5).toList();
+    expect(bar.map((a) => a.beat), [16, 16.5, 17, 17.5, 18, 19]);
+    expect(bar.map((a) => a.fingers), [
+      {71: '右3'},
+      {55: '左5'},
+      {74: '右5'},
+      {59: '左3'},
+      {71: '右3', 62: '左1'},
+      {67: '右1'},
+    ]);
+  });
+
   test(
     'all two-hand lessons and chord sets are completable in step and timed mode',
     () {
@@ -188,7 +202,7 @@ void main() {
             catalog.singleWhere((p) => p.score.id == l.partnerId),
           ),
       ];
-      expect(duos, hasLength(12));
+      expect(duos, hasLength(18));
       expect(chords, hasLength(greaterThanOrEqualTo(5)));
       for (final study in [...duos, ...chords]) {
         for (final timed in [false, true]) {

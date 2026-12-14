@@ -68,6 +68,24 @@ class ScoreNote {
   // Optional lesson instructions. The same pitch can use a different
   // string or finger at a different place in the phrase.
   final int? studioString, pianoFinger;
+  final int studioPosition;
+
+  bool isStoppedOn(Instrument kind) =>
+      !isRest &&
+      (kind
+                  .placement(
+                    midi,
+                    preferredString: studioString,
+                    position: studioPosition,
+                  )
+                  ?.offset ??
+              0) >
+          0;
+
+  bool shiftsTo(ScoreNote next, Instrument kind) =>
+      studioPosition != next.studioPosition &&
+      isStoppedOn(kind) &&
+      next.isStoppedOn(kind);
 
   // Runtime evaluation fields during practice
   PitchStatus? evaluationStatus;
@@ -97,6 +115,7 @@ class ScoreNote {
     required this.measureNumber,
     this.isRest = false,
     this.studioString,
+    this.studioPosition = 1,
     this.pianoFinger,
     this.tiedFromPrevious = false,
     this.expression = const NoteExpression(),
@@ -150,6 +169,7 @@ class ScoreNote {
     accidental: accidental,
     fingering: recommendedFingering,
     studioString: studioString,
+    studioPosition: studioPosition,
     pianoFinger: pianoFinger,
     celloFingering: celloFingering,
   );

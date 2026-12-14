@@ -31,12 +31,14 @@ const _rates = [60, 75, 90];
 class SightLab extends StatefulWidget {
   final void Function(String skill, int level, int correct, int total) onFinish;
   final int initialLevel;
+  final SightClef initialClef;
   final String? initialSkill;
   final TheoryAudio Function()? audioFactory;
   const SightLab({
     super.key,
     required this.onFinish,
     this.initialLevel = 1,
+    this.initialClef = SightClef.treble,
     this.initialSkill,
     this.audioFactory,
   });
@@ -50,7 +52,7 @@ class _Setup extends State<SightLab> {
     (s) => s.label == widget.initialSkill,
     orElse: () => SightSkill.flash,
   );
-  SightClef? clef = SightClef.treble;
+  late SightClef? clef = widget.initialClef;
   bool clock = false;
   int rate = 75;
   late final audio = widget.audioFactory?.call() ?? TheoryAudio();

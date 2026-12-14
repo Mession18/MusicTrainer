@@ -203,7 +203,11 @@ class ScoreWave {
       final string = n.recommendedFingering?.string;
       final partString = string == null && slur
           ? score.instrument
-                .placement(n.midi, preferredString: n.studioString)
+                .placement(
+                  n.midi,
+                  preferredString: n.studioString,
+                  position: n.studioPosition,
+                )
                 ?.string
           : null;
       final sameString =
@@ -216,6 +220,7 @@ class ScoreWave {
                             .placement(
                               next.midi,
                               preferredString: next.studioString,
+                              position: next.studioPosition,
                             )
                             ?.string);
       final overlapSeconds = switch ((same, slur, expressive)) {
@@ -252,7 +257,8 @@ class ScoreWave {
       final dynamics = natural && accented && !connected ? 1.05 : 1.0;
       final finger = n.recommendedFingering?.finger.number;
       final open = finger == null
-          ? score.instrument.openStrings.contains(n.midi)
+          ? score.instrument.openStrings.contains(n.midi) &&
+                !n.isStoppedOn(score.instrument)
           : finger == 0;
       final voice = cello!.stroke(
         frequency: NoteConverter.midiToFrequency(n.midi),

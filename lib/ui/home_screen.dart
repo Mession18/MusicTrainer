@@ -68,8 +68,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     subtitle: Text(switch (kind) {
                       null => '36 课 · 听音、读谱与节奏训练',
                       Instrument.cello => '24 课与十册伴学',
-                      Instrument.piano => '键盘定位与左右手分练',
-                      _ => '${kind.clefLabel} · 空弦到短曲',
+                      Instrument.piano => '36 课 · 分手到双手合奏',
+                      _ => '${kind.clefLabel} · 空弦到换把',
                     }),
                     selected: LearningDirection.current.value == kind,
                     trailing: LearningDirection.current.value == kind

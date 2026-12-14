@@ -14,15 +14,20 @@ void main() {
     final course = studioLessons(kind);
     final second = kind.openStrings[1];
     MusicalScore score(int n) => course[n - 1].score;
-    int stringOf(ScoreNote n) =>
-        kind.placement(n.midi, preferredString: n.studioString)!.string;
+    int stringOf(ScoreNote n) => kind
+        .placement(
+          n.midi,
+          preferredString: n.studioString,
+          position: n.studioPosition,
+        )!
+        .string;
 
     test(
       '$kind: new score excerpts have playable hand frames and complete bows',
       () {
-        expect(course.length, 24);
+        expect(course.length, 36);
         final titles = <String>{};
-        for (int number = 9; number <= 24; number++) {
+        for (int number = 9; number <= course.length; number++) {
           final lesson = course[number - 1];
           final s = lesson.score;
           expect(s.id, '${kind.name}_lesson_$number');
@@ -51,7 +56,11 @@ void main() {
               );
               continue;
             }
-            expect(kind.placement(n.midi), isNotNull);
+            if (number <= 24) expect(n.studioPosition, 1);
+            expect(
+              kind.placement(n.midi, position: n.studioPosition),
+              isNotNull,
+            );
             if (n.studioString != null) expect(stringOf(n), n.studioString);
             expect(
               mark.slurFromPrevious,
