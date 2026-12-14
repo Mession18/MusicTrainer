@@ -337,7 +337,7 @@ class StudyScores {
       'D Major',
       2,
       64,
-      '每组先单练第一个音，再放回其余三音。',
+      '先用每拍一音拉 D、E、升 F、G。再把每个音展开成四个十六分音符，一拍一弓。听每组的最后一个短音是否挤到了下一拍。',
       'D3s F#3s A3s F#3s E3s G3s B3s G3s|F#3s A3s C#4s A3s G3s B3s D4s B3s|A3s B3s A3s G3s F#3s G3s F#3s E3s|D3h',
     ),
     _study(
@@ -347,8 +347,13 @@ class StudyScores {
       'D Major',
       2,
       84,
-      '高音短暂停留，回到低音时先听准再提速。',
+      '第 1 小节用两个空弦 A 夹住高音 D。第 3 小节把这三个音移高一个全音，在 A 弦用一指拉 B、E、B。来回换把都放在换弓时，比较两个 B 是否一样高。',
       'D3e A3e D4e A3e|F#3e D3e A2|E3e B3e E4e B3e|G3e E3e A2|F#3e C#4e D4e A3e|B3e F#3e G3|E3e G3e C#3e E3e|D3h',
+      notePositions: const {
+        (3, 2): CelloPosition.first,
+        (3, 3): CelloPosition.fourth,
+        (3, 4): CelloPosition.first,
+      },
     ),
     _study(
       7,

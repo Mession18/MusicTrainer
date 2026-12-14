@@ -7,6 +7,7 @@ import 'piano_part.dart';
 import 'score_model.dart';
 
 part 'xml_piano.dart';
+part 'xml_tempo.dart';
 part 'xml_triplets.dart';
 
 /// Practice and assessment currently operate on one melodic line.
@@ -127,6 +128,7 @@ class MuseScoreParser {
         }
       }
       final metadata = _metadata(score, fileName);
+      final conductor = _XmlTempo.read(staves.first, native);
       final options = <ImportPart>[];
       final keyboards = _XmlPianos([
         for (final (index, staff) in staves.indexed)
@@ -144,14 +146,13 @@ class MuseScoreParser {
             fileName,
             native,
             metadata: metadata,
+            conductor: conductor,
+            notices: warnings,
             selected: staff,
             label: label,
             multiple: staves.length > 1,
             accompaniment: (grid) => keyboards.forMelody(i, grid, warnings),
           );
-          if (parsed.teachingFocus.contains('变速')) {
-            warnings.add(parsed.teachingFocus);
-          }
           options.add(
             ImportPart(
               staves.length == 1 ? '' : 'staff-$i',
@@ -237,6 +238,8 @@ class MuseScoreParser {
     String fallback,
     bool native, {
     (String, String?)? metadata,
+    _XmlTempo? conductor,
+    List<String>? notices,
     XmlElement? selected,
     String? label,
     bool multiple = false,
@@ -260,8 +263,12 @@ class MuseScoreParser {
           'chord',
         ].any((tag) => part.findAllElements(tag).isNotEmpty) ||
         part
-            .findAllElements('location')
-            .any((e) => e.parentElement?.name.local == 'voice') ||
+            .findAllElements('voice')
+            .any(
+              (v) =>
+                  v.getElement('location') != null &&
+                  (!native || !_XmlTempo.onlyTempoOffsets(v)),
+            ) ||
         part
                 .findAllElements('voice')
                 .where((v) => !native)
@@ -279,50 +286,6 @@ class MuseScoreParser {
     }
 
     final (title, composer) = metadata ?? _metadata(score, fallback);
-    // Full scores often put tempo markings only on the top staff.
-    List<double> tempos(XmlElement staff) {
-      if (native) {
-        return staff
-            .findAllElements('Tempo')
-            .map((e) => e.getElement('tempo')?.innerText)
-            .nonNulls
-            .map((t) => (double.tryParse(t) ?? 0) * 60)
-            .toList();
-      }
-      final playback = staff
-          .findAllElements('sound')
-          .map((e) => e.getAttribute('tempo'))
-          .nonNulls
-          .map((t) => double.tryParse(t) ?? 0)
-          .toList();
-      if (playback.isNotEmpty) return playback;
-      final printed = <double>[];
-      for (final mark in staff.findAllElements('metronome')) {
-        final unit = const {
-          'whole': 4.0,
-          'half': 2.0,
-          'quarter': 1.0,
-          'eighth': .5,
-          '16th': .25,
-        }[mark.getElement('beat-unit')?.innerText.trim()];
-        final rate = double.tryParse(
-          mark.getElement('per-minute')?.innerText.trim() ?? '',
-        );
-        if (unit == null || rate == null) continue;
-        final dots = mark.findElements('beat-unit-dot').length.clamp(0, 3);
-        printed.add(rate * unit * (2 - 1 / (1 << dots)));
-      }
-      return printed;
-    }
-
-    var bpmList = tempos(part);
-    if (bpmList.isEmpty && parts.isNotEmpty && !identical(part, parts.first)) {
-      bpmList = tempos(parts.first);
-    }
-    if (bpmList.any((t) => !t.isFinite || t <= 0)) {
-      throw const FormatException('乐谱速度无效，请设置有效的 BPM。');
-    }
-    final bpm = bpmList.firstOrNull ?? 80.0;
     final measures = <ScoreMeasure>[];
     int numerator = 4, denominator = 4, divisions = 1, id = 0;
     double beat = 0;
@@ -527,7 +490,9 @@ class MuseScoreParser {
                 : tie('start'));
         notes.add(
           ScoreNote(
-            tripletIndex: tripletIndex,
+            tupletIndex: tripletIndex,
+            tupletSize: triplets.size,
+            tupletNormal: triplets.normal,
             tiedFromPrevious: tied,
             id: id++,
             midi: midi,
@@ -559,6 +524,12 @@ class MuseScoreParser {
         ),
       );
     }
+    final own =
+        conductor != null && (parts.isEmpty || identical(part, parts.first))
+        ? conductor
+        : _XmlTempo.read(part, native);
+    final (bpm, changes, notice) = own.resolve(measures, conductor);
+    if (notice != null) notices?.add(notice);
     final result = MusicalScore(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: title,
@@ -568,12 +539,11 @@ class MuseScoreParser {
       ].join(' · '),
       tags: [native ? 'MuseScore' : 'MusicXML', ?label],
       keySignature: key ?? '未标调号',
-      tempoBpm: bpm.clamp(10.0, 300.0),
+      tempoBpm: bpm,
+      tempoChanges: changes,
       measures: measures,
       pianoSources: accompaniment?.call(measures) ?? const PianoSources(),
-      teachingFocus: bpmList.toSet().length > 1
-          ? '按开头速度练习，暂不自动变速'
-          : '单声部练习，注意音准和节拍',
+      teachingFocus: notice ?? '单声部练习，注意音准和节拍',
     );
     if (result.totalNotesCount == 0) {
       throw const FormatException('只有休止符，未找到可跟练的音符。');

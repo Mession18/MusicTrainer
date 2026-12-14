@@ -192,6 +192,13 @@ Future<PracticeOptions?> editPractice(
                             ),
                         ],
                       ),
+                      if (score.tempoChanges.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            '原谱有变速。上方为基准速度，所有速度按相同比例调整。选段起点 ${tempoLabel(score.timeline.bpmAt(score.allNotes[start].startBeat, bpm))} BPM。',
+                          ),
+                        ),
                       const Divider(height: 22),
                     ],
                     if (!pianoFirst && withTempo) pianoSection(update),

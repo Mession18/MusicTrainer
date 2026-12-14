@@ -348,7 +348,16 @@ void main() {
       final score = part.score!;
       expect(score.tempoBpm, 100);
       expect(score.keySignature, 'D minor');
-      expect(part.notice, contains('变速'));
+      expect(part.notice, contains('2 处变速'));
+      expect(score.tempoChanges.map((p) => (p.beat, p.bpm)), [
+        (0, 120),
+        (1, 100),
+        (3, 80),
+      ]);
+      expect(
+        score.timeline.secondsBetween(0, 8, 100),
+        closeTo(.5 + 2 * .6 + 5 * .75, 1e-8),
+      );
       expect(
         score.measures.map(
           (m) => (m.timeSignatureNumerator, m.timeSignatureDenominator),
@@ -370,6 +379,67 @@ void main() {
         true,
         true,
       ]);
+    },
+  );
+
+  test(
+    'MIDI tempos use ticks, coalesce duplicate events and stop with each line',
+    () async {
+      final file = await ScoreImport.read(
+        _file([
+          [
+            ..._tempo(500000, gap: 30), // same as the default
+            ..._tempo(600000, gap: 90),
+            ..._tempo(750000), // same tick, last event wins
+            ..._tempo(750000, gap: 120),
+            ..._tempo(500000, gap: 240),
+            ..._tempo(600000, gap: 480),
+          ],
+          _note(50, duration: 2 * _q),
+          _note(55),
+        ]),
+        'conductor.mid',
+      );
+      final longer = file.parts.first.score!;
+      expect(longer.tempoBpm, 120);
+      expect(longer.tempoChanges.map((p) => (p.beat, p.bpm)), [
+        (.25, 80),
+        (1, 120),
+      ]);
+      expect(longer.allNotes.single.durationBeats, 2);
+      expect(file.parts.last.score!.tempoChanges.map((p) => p.beat), [.25]);
+      final constant = (await _read([
+        ..._tempo(600000),
+        ..._note(60),
+        ..._tempo(750000),
+      ])).parts.single;
+      expect(constant.score!.tempoChanges, isEmpty);
+      expect(constant.notice, isNull);
+    },
+  );
+
+  test(
+    'Dense or overlong tempo maps retain an otherwise playable MIDI',
+    () async {
+      for (final (tempo, duration, reason) in [
+        (
+          [
+            for (var i = 0; i < 4200; i++)
+              ..._tempo(i.isEven ? 600000 : 500000, gap: 1),
+          ],
+          4300,
+          '过密',
+        ),
+        (_tempo(6000000, gap: _q), _q * 640, '一小时'),
+      ]) {
+        final part = (await ScoreImport.read(
+          _file([tempo, _note(48, duration: duration)]),
+          'dense.mid',
+        )).parts.single;
+        expect(part.score!.tempoBpm, 120);
+        expect(part.score!.tempoChanges, isEmpty);
+        expect(part.notice, contains(reason));
+      }
     },
   );
 

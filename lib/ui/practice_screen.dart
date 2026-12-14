@@ -105,7 +105,13 @@ class _PracticeScreenState extends State<PracticeScreen>
     _rate = 1;
     _attackRate = _rate;
     _follower = adaptive
-        ? TempoFollower(notes, options.start, options.end, options.bpm)
+        ? TempoFollower(
+            notes,
+            options.start,
+            options.end,
+            options.bpm,
+            timeline: score.timeline,
+          )
         : null;
   }
 
@@ -175,8 +181,18 @@ class _PracticeScreenState extends State<PracticeScreen>
   bool get click => !demo && options.track.metronome;
   int get beatNumber => measure.beatNumberAt(beat);
   double get origin => notes[options.start].startBeat;
+  double get currentBpm => score.timeline.bpmAt(beat, options.bpm);
+  double get durationMs =>
+      score.timeline.secondsBetween(
+        target.startBeat,
+        target.startBeat + target.durationBeats,
+        options.bpm,
+      ) *
+      1000;
   int get offsetMs =>
-      (60000 * (target.startBeat - origin) / options.bpm).round();
+      (score.timeline.secondsBetween(origin, target.startBeat, options.bpm) *
+              1000)
+          .round();
   bool valid(int ticket) => mounted && revision == ticket;
 
   @override
@@ -293,20 +309,6 @@ class _PracticeScreenState extends State<PracticeScreen>
     });
     await tones.stop();
     if (!valid(ticket)) return;
-    if (!demo) {
-      final ok = await startMic(
-        onPcm: (bytes) {
-          if (live && _aligned.accepting && options.replay && !previewing) {
-            take.add(bytes);
-          }
-        },
-      );
-      if (!valid(ticket)) return;
-      if (!ok) {
-        setState(() => phase = _Phase.ready);
-        return;
-      }
-    }
     if (!wait) {
       try {
         // Finish rendering before the first click. Cold-loading a piano
@@ -323,8 +325,6 @@ class _PracticeScreenState extends State<PracticeScreen>
           piano: piano,
           pianoVolume: options.piano.volume,
         );
-        if (!valid(ticket)) return;
-        if (!demo && withCount) await _countIn(ticket);
       } catch (e) {
         if (valid(ticket)) {
           _pause();
@@ -332,6 +332,26 @@ class _PracticeScreenState extends State<PracticeScreen>
         }
         return;
       }
+      if (!valid(ticket)) return;
+    }
+    // Wait for the score file before opening the microphone. Rendering a long
+    // import can otherwise keep a live recorder idle while the user cancels.
+    if (!demo) {
+      final ok = await startMic(
+        onPcm: (bytes) {
+          if (live && _aligned.accepting && options.replay && !previewing) {
+            take.add(bytes);
+          }
+        },
+      );
+      if (!valid(ticket)) return;
+      if (!ok) {
+        setState(() => phase = _Phase.ready);
+        return;
+      }
+    }
+    if (!wait) {
+      if (!demo && withCount) await _countIn(ticket);
       if (!valid(ticket)) return;
       setState(() => phase = _Phase.preparing);
       positions = tones.onScorePositionChanged.listen((pos) {
@@ -382,7 +402,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       final pulse = measure.countInBefore(target.startBeat, n);
       if (click) unawaited(tones.playClick(isDownbeat: pulse.number == 1));
       await Future<void>.delayed(
-        Duration(milliseconds: (60000 * pulse.duration / options.bpm).round()),
+        Duration(milliseconds: (60000 * pulse.duration / currentBpm).round()),
       );
     }
     if (valid(ticket)) setState(() => phase = _Phase.preparing);
@@ -392,9 +412,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     if (!demo) {
       evidence.finish(
         target,
-        target.durationBeats *
-            60000 /
-            (options.bpm * ((_attackRate + _rate) / 2)),
+        durationMs / ((_attackRate + _rate) / 2),
         wait: wait,
         complete: complete,
       );
@@ -414,8 +432,15 @@ class _PracticeScreenState extends State<PracticeScreen>
   void _position(Duration position) {
     final last = notes[options.end];
     final length = last.startBeat + last.durationBeats - origin;
-    final at =
-        origin + scoreBeatAt(position, options.bpm, length, loop: options.loop);
+    final previousTempo = currentBpm;
+    final at = scoreBeatAt(
+      position,
+      options.bpm,
+      length,
+      loop: options.loop,
+      origin: origin,
+      timeline: score.timeline,
+    );
     if (at + .00001 < beat) {
       // A repeat wraps the playback clock. Only update the UI and
       // evaluation here. A second seek would interrupt the new downbeat.
@@ -443,20 +468,19 @@ class _PracticeScreenState extends State<PracticeScreen>
       _move(index + 1);
     }
     beat = at;
-    if (index != previousIndex || beatNumber != previousBeat) setState(() {});
+    if (index != previousIndex ||
+        beatNumber != previousBeat ||
+        currentBpm != previousTempo) {
+      setState(() {});
+    }
   }
 
   void _handleRest(int ticket) {
     rest?.cancel();
     if (!target.isRest) return;
-    rest = Timer(
-      Duration(
-        milliseconds: (60000 * target.durationBeats / options.bpm).round(),
-      ),
-      () {
-        if (valid(ticket) && live) _advance();
-      },
-    );
+    rest = Timer(Duration(milliseconds: durationMs.round()), () {
+      if (valid(ticket) && live) _advance();
+    });
   }
 
   void _advance() {
@@ -994,8 +1018,8 @@ class _PracticeScreenState extends State<PracticeScreen>
       BowMark.carry => '连弓 · 不换向',
       BowMark.rest => '停弓',
       null when target.tiedFromPrevious && index > options.start => '延音 · 保持琴声',
-      null when target.tripletIndex != null =>
-        '三连音 · ${target.tripletIndex! + 1}/3',
+      null when target.tupletIndex != null =>
+        '${target.tupletLabel} · ${target.tupletIndex! + 1}/${target.tupletSize}',
       null => score.keySignature,
     };
     final location = f == null
@@ -1184,8 +1208,8 @@ class _PracticeScreenState extends State<PracticeScreen>
                 wait
                     ? '设置'
                     : adaptive && (live ? _follower != null : true)
-                    ? '跟速 ${(options.bpm * _rate).round()} BPM'
-                    : '${tempoLabel(options.bpm)} BPM',
+                    ? '跟速 ${(currentBpm * _rate).round()} BPM'
+                    : '${tempoLabel(currentBpm)} BPM',
               ),
             ),
           ),

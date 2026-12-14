@@ -189,6 +189,17 @@ const _barBowings = <String, Map<int, Set<int>>>{
     7: {1}, // one long stroke for the ascent
     8: {1, 2, 3}, // three separate strokes turn back to the down-bow theme
   },
+  'the_swan_theme': {
+    // The two-beat and one-beat notes share a three-beat up-bow.
+    2: {1},
+    4: {1},
+    6: {1},
+  },
+  'study_return': {
+    // Separate the four jumps; move the first finger between strokes.
+    1: {1, 2, 3, 4},
+    3: {1, 2, 3, 4},
+  },
 };
 
 // Each number is the last printed measure touched by the phrase. A weak
@@ -532,6 +543,49 @@ const _lessons = <String, (_Stroke, List<(int, String)>)>{
       (6, '主题第一次回来，二把一指升 F 连四指 A，再换弓到二指 G'),
       (8, '第二段插句用一弓上行 E、升 F、G、A，接三弓 B、G、高音 D'),
       (10, '从高音 D 回到低八度的空弦 D，重现主题，末音 G 留一拍'),
+    ],
+  ),
+  'the_swan_theme': (
+    _Stroke.pairs,
+    [
+      (3, '上弓连 B、D，四指从 D 移到四把高音 G，下弓拉三拍'),
+      (5, '四把三指升 F 连一指 E，换弓回一把四指 D'),
+      (8, '上弓连 C、B，空弦 A 和四指 G 各用一弓拉三拍'),
+    ],
+  ),
+  'study_sequence': (
+    _Stroke.pairs,
+    [
+      (1, '每拍四音一弓，先听空弦 D 和一指 E 两个起音'),
+      (2, '下弓从升 F 起，上弓从 G 起。每拍第二音转到 A 弦并留到拍末'),
+      (4, '上弓连三、四、三、一指，下弓让空弦 D 响足两拍'),
+    ],
+  ),
+  'cp_six': (
+    _Stroke.compound,
+    [
+      (2, '下弓三音上行，上弓从高音 D 回落，两个大拍等长'),
+      (4, 'D 弦一指从 E 移到 G，四指降 B。长 F 和 A 各数三下'),
+      (6, 'A 弦三把一、三、四指上行，换上弓到二把四、二、一指'),
+      (8, '上弓连 G、E、升 C，G 弦伸四指按升 C，空弦 D 数六下'),
+    ],
+  ),
+  'study_return': (
+    _Stroke.pairs,
+    [
+      (2, '四次分弓，空弦 D 和高音 D 相隔八度，两个空弦 A 等长'),
+      (4, '在 A 弦用一指从 B 移到四把 E，再回到原来的 B'),
+      (6, '连升 F、升 C，下一弓用四指 D 接空弦 A'),
+      (8, '下弓连 E、G，上弓连升 C、E，最后的空弦 D 数两拍'),
+    ],
+  ),
+  'cp_echo': (
+    _Stroke.pairs,
+    [
+      (2, '空弦 G 问，高八度 G 答。三把四指降 B 换弦连一指 D'),
+      (4, '先听低音 A，再听空弦 A。两次 D、C 都用四、二指连弓'),
+      (6, '高音 D 先问，低八度 D 再答。两次开头各四音分两弓'),
+      (8, '二把一指升 F 连四指 A，末尾高、低两个 G 各拉两拍'),
     ],
   ),
 };

@@ -375,12 +375,30 @@ abstract final class CompanionScores {
       '六拍舞步 · 每组三个短音',
       'D Minor',
       84,
-      '每小节分两组三个八分音符。第 4 小节换成长音，心里继续数完六个小拍。',
+      '每小节数两组，每组三个八分音符。第 4 小节拉空弦 A 时准备三把。下一小节在 A 弦用一、三、四指拉 D、E、F，换弓移到二把，用四、二、一指拉 E、D、升 C。',
       'D3e F3e A3e D4e C4e A3e | Bb3e A3e G3e F3e E3e D3e |'
           'E3e G3e Bb3e A3e G3e E3e | F3. A3. |'
           'D4e E4e F4e E4e D4e C#4e | D4e A3e F3e Bb3e G3e E3e |'
           'A3e F3e D3e G3e E3e C#3e | D3h.',
       meter: 6,
+      notePositions: const {
+        // On D, slide the first finger E–G and back in the second group.
+        (3, 2): CelloPosition.third,
+        (3, 3): CelloPosition.third,
+        (3, 4): CelloPosition.third,
+        (3, 5): CelloPosition.third,
+        // Move the fourth finger F–E on the change of bow, then keep
+        // the second finger ready for the resolution C sharp–D.
+        (5, 1): CelloPosition.third,
+        (5, 2): CelloPosition.third,
+        (5, 3): CelloPosition.third,
+        (5, 4): CelloPosition.second,
+        (5, 5): CelloPosition.second,
+        (5, 6): CelloPosition.second,
+        (6, 1): CelloPosition.second,
+        (6, 4): CelloPosition.third,
+        (6, 5): CelloPosition.third,
+      },
     ),
     StudyNotation.score(
       6,
@@ -388,11 +406,25 @@ abstract final class CompanionScores {
       '轮流应答 · 两个声部',
       'G Minor',
       78,
-      '在一条旋律里模拟两位演奏者。前两小节先问再答，第 5 小节交换顺序，八度间隔要准。',
+      '前四小节由低音提问，高音在上方八度回答。第 5 小节起交换顺序。短音每拍两音一弓，长音换弓。答句少用一点弓长，拍子不变。',
       'G2e A2e Bb2e D3e C3 Bb2 | G3e A3e Bb3e D4e C4 Bb3 |'
           'A2 D3e C3e Bb2 G2 | A3 D4e C4e Bb3 G3 |'
           'D4e C4e Bb3e A3e G3 Bb3 | D3e C3e Bb2e A2e G2 Bb2 |'
           'A2e D3e F#3e A3e C4 A3 | G3h G2h',
+      notePositions: const {
+        // Prepare third position during open A. Cross D to A on 4–1.
+        (2, 3): CelloPosition.third,
+        (2, 4): CelloPosition.third,
+        (2, 5): CelloPosition.half,
+        (3, 2): CelloPosition.second,
+        (3, 3): CelloPosition.second,
+        (5, 5): CelloPosition.third,
+        (5, 6): CelloPosition.third,
+        (6, 1): CelloPosition.second,
+        (6, 2): CelloPosition.second,
+        (7, 3): CelloPosition.second,
+        (7, 4): CelloPosition.second,
+      },
     ),
     StudyNotation.score(
       7,

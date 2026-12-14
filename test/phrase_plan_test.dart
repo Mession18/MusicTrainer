@@ -19,14 +19,14 @@ PhrasePlan _plan(MusicalScore score) {
 }
 
 void main() {
-  final books = studyBooks.take(5);
+  final books = studyBooks.take(6);
   final ids = {
     for (final book in books)
       for (final piece in book.pieces) ...piece.scores,
   };
 
-  test('Every piece in the first five volumes has playable scores', () {
-    expect(books.map((book) => book.number), [1, 2, 3, 4, 5]);
+  test('Every piece in the first six volumes has playable scores', () {
+    expect(books.map((book) => book.number), [1, 2, 3, 4, 5, 6]);
     for (final book in books) {
       expect(book.pieces, isNotEmpty);
       for (final piece in book.pieces) {

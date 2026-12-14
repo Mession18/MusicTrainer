@@ -91,9 +91,11 @@ class ToneAudioService {
 
   void _reportFailure(Object error, StackTrace stack) {
     debugPrint('Audio playback failed: $error\n$stack');
-    _lastError = error is ArgumentError
-        ? '音频参数或乐谱时值无效，请检查曲谱。'
-        : '无法播放音频，请检查音频输出和可用存储空间后重试。';
+    _lastError = switch (error) {
+      TimeoutException() => '播放设备没有响应，请检查耳机或扬声器后重试。',
+      ArgumentError() => '音频参数或乐谱时值无效，请检查曲谱。',
+      _ => '无法播放音频，请检查音频输出和可用存储空间后重试。',
+    };
     if (!_errors.isClosed) _errors.add(_lastError!);
   }
 

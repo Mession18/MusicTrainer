@@ -12,7 +12,11 @@ class TempoFollower {
   final int start, end;
   final double bpm;
 
-  TempoFollower(this.notes, this.start, this.end, this.bpm);
+  final TempoMap? timeline;
+  TempoFollower(this.notes, this.start, this.end, this.bpm, {this.timeline});
+
+  double _writtenMs(double a, double b) =>
+      (timeline?.secondsBetween(a, b, bpm) ?? (b - a) * 60 / bpm) * 1000;
 
   int? _candidate, _lastPitch;
   int _frames = 0;
@@ -62,7 +66,7 @@ class TempoFollower {
         n.isRest ||
         n.tiedFromPrevious ||
         n.midi != _candidate ||
-        n.durationBeats * 60000 / bpm < 230) {
+        _writtenMs(n.startBeat, n.startBeat + n.durationBeats) < 230) {
       return null;
     }
     final delta = _onsetBeat - n.startBeat;
@@ -82,8 +86,7 @@ class TempoFollower {
       _ratios.clear();
       return null;
     }
-    final written = n.startBeat - notes[prior].startBeat;
-    final ratio = written * 60000 / (bpm * elapsed);
+    final ratio = _writtenMs(notes[prior].startBeat, n.startBeat) / elapsed;
     if (!ratio.isFinite || ratio < .73 || ratio > 1.32) {
       _ratios.clear();
       return null;

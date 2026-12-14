@@ -53,7 +53,7 @@ class _Recorder implements AudioRecorder {
     stops++;
     running = false;
     // A native stop may also generate a final state change.
-    states.add(RecordState.stop);
+    if (!states.isClosed) states.add(RecordState.stop);
     return null;
   }
 
@@ -223,7 +223,38 @@ void main() {
       },
     );
 
+    test(
+      'silent packets stay live, a stalled microphone releases and retries',
+      () async {
+        service = AudioRecorderService.testing(
+          input,
+          packetTimeout: const Duration(milliseconds: 240),
+        );
+        expect(await service.start(a), isTrue);
+        for (int i = 0; i < 8; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 45));
+          input.pcm.add(Uint8List(2048));
+        }
+        expect(service.state, AudioServiceState.recording);
+        final stopped = service.stateStream.take(2).toList();
+        input.pcm.add(Uint8List(0));
+        expect(await stopped.timeout(const Duration(seconds: 4)), [
+          AudioServiceState.error,
+          AudioServiceState.stopped,
+        ]);
+        expect(input.stops, 1);
+        expect(input.running, isFalse);
+        expect(await service.start(b), isTrue);
+        await service.stop(a);
+        expect(input.running, isTrue);
+        await service.stop(b);
+        expect(input.stops, 2);
+        expect(service.lastError, isNull);
+      },
+    );
+
     for (final interruption in [
+      'state stream done',
       'pause',
       'stop',
       'stream error',
@@ -238,6 +269,8 @@ void main() {
               .toList()
               .timeout(const Duration(seconds: 5));
           switch (interruption) {
+            case 'state stream done':
+              await input.states.close();
             case 'pause':
               input.states.add(RecordState.pause);
             case 'stop':

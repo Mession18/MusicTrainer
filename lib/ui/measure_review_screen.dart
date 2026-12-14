@@ -1,0 +1,604 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../core/audio/note_converter.dart';
+import '../core/score/practice_diagnostic_engine.dart';
+import '../core/score/score_model.dart';
+
+typedef MeasurePracticeChoice = ({int start, int end, bool loop});
+
+const _ink = Color(0xff173f37);
+const _green = Color(0xff29836a);
+const _amber = Color(0xffbb641a);
+const _gray = Color(0xffa4aba9);
+const _paper = Color(0xfff6f7f2);
+
+enum _Filter {
+  all('全部'),
+  pitch('音准'),
+  onset('起音'),
+  duration('时值'),
+  stable('长音稳定'),
+  gap('衔接');
+
+  const _Filter(this.label);
+  final String label;
+}
+
+/// All performance evidence comes from the immutable results of this pass.
+/// A partial note may have a pitch reading without a completed observation.
+/// Only the engine's confirmed issues are highlighted as needing attention.
+class _Bar {
+  final ScoreMeasure measure;
+  final int first, start, end;
+  final Set<_Filter> filters = {};
+  int heard = 0, confirmed = 0, matched = 0, total = 0;
+
+  _Bar(this.measure, this.first, this.start, this.end);
+  int get number => measure.number;
+  int get unknown => total - confirmed - matched;
+  bool get clipped => first < start || end < first + measure.notes.length - 1;
+
+  void add(NoteResult result, NoteIssue? issue) {
+    total++;
+    if (result.status != null) heard++;
+    if (issue != null) {
+      confirmed++;
+      if (issue.cents != null) filters.add(_Filter.pitch);
+      if (issue.late) filters.add(_Filter.onset);
+      if (issue.short) filters.add(_Filter.duration);
+      if (issue.stability != null) filters.add(_Filter.stable);
+      if (issue.gapMs != null) filters.add(_Filter.gap);
+    } else if (result.status == PitchStatus.inTune) {
+      matched++;
+    }
+  }
+}
+
+class MeasureReviewScreen extends StatefulWidget {
+  final PracticeDiagnosticReport report;
+  final bool guided, allowLoop, allowRetest;
+  final VoidCallback? onReplay, onStopReplay;
+
+  const MeasureReviewScreen({
+    super.key,
+    required this.report,
+    required this.guided,
+    required this.allowLoop,
+    required this.allowRetest,
+    this.onReplay,
+    this.onStopReplay,
+  });
+
+  static bool available(PracticeDiagnosticReport report) =>
+      report.startIndex >= 0 &&
+      report.endIndex >= report.startIndex &&
+      report.endIndex < report.score.allNotes.length &&
+      report.results.length == report.endIndex - report.startIndex + 1 &&
+      (!report.hasEvidence || report.results.any((r) => r.status != null));
+
+  @override
+  State<MeasureReviewScreen> createState() => _MeasureReviewScreenState();
+}
+
+class _MeasureReviewScreenState extends State<MeasureReviewScreen> {
+  static const _pageSize = 12;
+  final _bars = <_Bar>[];
+  final _issues = <int, NoteIssue>{};
+  final _counts = <_Filter, int>{};
+  int _withFeedback = 0;
+  final _detail = GlobalKey();
+  late List<_Bar> _shown;
+  _Filter _filter = _Filter.all;
+  int _current = 0;
+  _Bar get _selected => _shown[_current];
+  int get _pageStart => _current ~/ _pageSize * _pageSize;
+  int get _pageEnd => math.min(_shown.length, _pageStart + _pageSize);
+  PracticeDiagnosticReport get _report => widget.report;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = _bars;
+    if (!MeasureReviewScreen.available(_report)) return;
+    if (!widget.guided) {
+      for (final issue in _report.noteIssues) {
+        _issues[issue.index] = issue;
+      }
+    }
+    int offset = 0;
+    for (final measure in _report.score.measures) {
+      final first = offset;
+      offset += measure.notes.length;
+      if (first > _report.endIndex) break;
+      final start = math.max(first, _report.startIndex);
+      final end = math.min(offset - 1, _report.endIndex);
+      if (start > end) continue;
+      final bar = _Bar(measure, first, start, end);
+      for (int i = start; i <= end; i++) {
+        if (_report.score.allNotes[i].isRest) continue;
+        bar.add(_report.results[i - _report.startIndex], _issues[i]);
+      }
+      for (final f in bar.filters) {
+        _counts.update(f, (n) => n + 1, ifAbsent: () => 1);
+      }
+      _bars.add(bar);
+      if (bar.confirmed > 0) _withFeedback++;
+      if (bar.confirmed > _selected.confirmed ||
+          (_selected.total == 0 && bar.total > 0)) {
+        _current = _bars.length - 1;
+      }
+    }
+  }
+
+  void _applyFilter(_Filter filter) {
+    final old = _selected;
+    setState(() {
+      _filter = filter;
+      _shown = filter == _Filter.all
+          ? _bars
+          : _bars.where((b) => b.filters.contains(filter)).toList();
+      _current = math.max(0, _shown.indexOf(old));
+    });
+  }
+
+  void _select(int i) {
+    setState(() => _current = i);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _detail.currentContext;
+      if (target != null && mounted) {
+        Scrollable.ensureVisible(
+          target,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
+
+  Future<void> _jump() async {
+    String? error;
+    var value = '';
+    final index = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          void submit() {
+            final number = int.tryParse(value.trim());
+            final i = _bars.indexWhere((b) => b.number == number);
+            if (i < 0) {
+              update(() => error = '请选择本轮范围内的小节');
+            } else {
+              Navigator.pop(context, i);
+            }
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('跳到小节'),
+            content: TextField(
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: '小节号',
+                hintText: '${_bars.first.number}–${_bars.last.number}',
+                errorText: error,
+              ),
+              onChanged: (text) => value = text,
+              onSubmitted: (_) => submit(),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(onPressed: submit, child: const Text('跳转')),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || index == null) return;
+    _applyFilter(_Filter.all);
+    _select(index);
+  }
+
+  Widget _cell(int i) {
+    final b = _shown[i];
+    final selected = i == _current;
+    final mark = b.total == 0
+        ? '休止'
+        : b.confirmed > 0
+        ? '${b.confirmed} 处'
+        : b.matched == 0
+        ? '—'
+        : '${b.matched}/${b.total}';
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          '第 ${b.number} 小节，${b.total == 0 ? '休止' : '共 ${b.total} 音，${b.confirmed} 处反馈，${b.unknown} 音待确认'}',
+      child: Material(
+        color: selected ? const Color(0xffe0efe7) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: selected ? _ink : const Color(0xffd8e2dd),
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('review-bar-${b.number}'),
+          onTap: () => _select(i),
+          child: ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+              child: Column(
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${b.number}',
+                      style: const TextStyle(
+                        color: _ink,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: SizedBox(
+                      height: 6,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (b.confirmed > 0)
+                            Expanded(
+                              flex: b.confirmed,
+                              child: const ColoredBox(color: _amber),
+                            ),
+                          if (b.matched > 0)
+                            Expanded(
+                              flex: b.matched,
+                              child: const ColoredBox(color: _green),
+                            ),
+                          if (b.unknown > 0)
+                            Expanded(
+                              flex: b.unknown,
+                              child: const ColoredBox(color: _gray),
+                            ),
+                          if (b.total == 0) const Spacer(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      mark,
+                      style: TextStyle(
+                        color: b.confirmed > 0 ? const Color(0xff874110) : _ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _legend(Color color, String title) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(Icons.circle, size: 10, color: color),
+      const SizedBox(width: 5),
+      Text(title, style: const TextStyle(fontSize: 13, color: _ink)),
+    ],
+  );
+
+  Widget _overview() {
+    final b = _selected;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _report.score.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 20,
+            color: _ink,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          widget.guided
+              ? '逐音练 · 本轮 ${_bars.length} 小节，只看音高达标进度'
+              : '本轮 ${_bars.length} 小节 · $_withFeedback 小节有反馈',
+          style: const TextStyle(color: Color(0xff52665d)),
+        ),
+        if (_counts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final f in _Filter.values)
+                if (f == _Filter.all || _counts.containsKey(f))
+                  ChoiceChip(
+                    key: ValueKey('review-filter-${f.name}'),
+                    label: Text('${f.label} ${_counts[f] ?? _bars.length} 节'),
+                    selected: _filter == f,
+                    showCheckmark: false,
+                    selectedColor: _ink,
+                    labelStyle: TextStyle(
+                      color: _filter == f ? Colors.white : _ink,
+                    ),
+                    onSelected: (active) =>
+                        _applyFilter(active ? f : _Filter.all),
+                  ),
+            ],
+          ),
+        ],
+        if (_bars.length > _pageSize)
+          Row(
+            children: [
+              IconButton(
+                tooltip: '上一组小节',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: _pageStart == 0
+                    ? null
+                    : () => setState(() => _current = _pageStart - _pageSize),
+              ),
+              Expanded(
+                child: TextButton(
+                  onPressed: _jump,
+                  child: Text(
+                    '第 ${_shown[_pageStart].number}–${_shown[_pageEnd - 1].number} 小节 · 跳转',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '下一组小节',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: _pageEnd == _shown.length
+                    ? null
+                    : () => setState(() => _current = _pageEnd),
+              ),
+            ],
+          ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, box) {
+            final columns = box.maxWidth >= 410 ? 6 : 4;
+            final width = (box.maxWidth - (columns - 1) * 6) / columns;
+            return Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (int i = _pageStart; i < _pageEnd; i++)
+                  SizedBox(width: width, child: _cell(i)),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 14,
+          runSpacing: 4,
+          children: [
+            if (!widget.guided) _legend(_amber, '有反馈'),
+            _legend(_green, '音高达标'),
+            _legend(_gray, '待确认'),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Column(
+          key: _detail,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '第 ${b.number} 小节${b.clipped ? ' · 仅选段' : ''}${b.measure.isPickup ? ' · 弱起' : ''}',
+              style: const TextStyle(
+                fontSize: 18,
+                color: _ink,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 4),
+            if (!widget.guided &&
+                _report.tempoBpm > 0 &&
+                _report.score.tempoChanges.isNotEmpty)
+              Text(
+                '本轮选段起点 · ${_report.score.timeline.bpmAt(_report.score.allNotes[b.start].startBeat, _report.tempoBpm).round()} BPM${_report.adaptive ? '（跟速前）' : ''}',
+              ),
+            if (b.total == 0)
+              const Text('这段只有休止符，不参与评分。')
+            else ...[
+              Text(
+                '识别 ${b.heard}/${b.total} 音${b.confirmed > 0 ? ' · ${b.confirmed} 处反馈' : ''}',
+              ),
+              if (b.unknown > 0)
+                const Text(
+                  '跳过、未拉完或未识别的音不标为错误。',
+                  style: TextStyle(fontSize: 13, color: Color(0xff596762)),
+                ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  Widget _note(int i) {
+    final n = _report.score.allNotes[i];
+    final result = _report.results[i - _report.startIndex];
+    final issue = _issues[i];
+    final beat = _selected.measure.beatNumberAt(n.startBeat);
+    final matches = result.status == PitchStatus.inTune;
+    final position = issue?.location ?? '第 $beat 拍';
+    final text = n.isRest
+        ? '休止'
+        : issue?.detail ??
+              (matches
+                  ? '音高达标'
+                  : result.status == null
+                  ? '未识别或跳过'
+                  : '仅有部分拾音，暂不判断');
+    return Container(
+      key: ValueKey('review-note-$i'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: issue != null ? const Color(0xfff7ead7) : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$position · ${n.displayName}${n.tiedFromPrevious ? '（延音）' : ''}${n.tupletIndex != null ? ' · ${n.tupletLabel} ${n.tupletIndex! + 1}/${n.tupletSize}' : ''}',
+            style: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
+          ),
+          if (!n.isRest) ...[
+            const SizedBox(height: 3),
+            Text(
+              text,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: issue != null
+                    ? const Color(0xff854512)
+                    : matches
+                    ? _green
+                    : const Color(0xff596762),
+              ),
+            ),
+          ],
+          if (issue != null) ...[
+            const SizedBox(height: 5),
+            Text(issue.tip, style: const TextStyle(height: 1.5)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _actions() {
+    final b = _selected, notes = _report.score.allNotes;
+    if (b.total == 0 || (!widget.allowLoop && !widget.allowRetest)) {
+      return const SizedBox.shrink();
+    }
+    int start = b.start, end = b.end;
+    while (start > _report.startIndex && notes[start].tiedFromPrevious) {
+      start--;
+    }
+    while (end < _report.endIndex && notes[end + 1].tiedFromPrevious) {
+      end++;
+    }
+    void choose(bool loop) =>
+        Navigator.pop(context, (start: start, end: end, loop: loop));
+    final style = FilledButton.styleFrom(
+      minimumSize: const Size(0, 48),
+      padding: const EdgeInsets.all(8),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '复练第 ${b.number} 小节${b.clipped ? '选段' : ''}${start != b.start || end != b.end ? ' · 包含跨小节延音' : ''}',
+            style: const TextStyle(fontSize: 13, color: _ink),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              if (widget.allowLoop)
+                Expanded(
+                  child: FilledButton.tonal(
+                    style: style,
+                    onPressed: () => choose(true),
+                    child: const Text('75% 循环'),
+                  ),
+                ),
+              if (widget.allowLoop && widget.allowRetest)
+                const SizedBox(width: 8),
+              if (widget.allowRetest)
+                Expanded(
+                  child: FilledButton(
+                    style: style,
+                    onPressed: () => choose(false),
+                    child: const Text('原速跟练'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const FittedBox(fit: BoxFit.scaleDown, child: Text('小节复盘')),
+      actions: [
+        if (widget.onReplay != null) ...[
+          IconButton(
+            tooltip: '回听整轮录音',
+            icon: const Icon(Icons.headphones),
+            onPressed: widget.onReplay,
+          ),
+          if (widget.onStopReplay != null)
+            IconButton(
+              tooltip: '停止回放',
+              icon: const Icon(Icons.stop_circle_outlined),
+              onPressed: widget.onStopReplay,
+            ),
+        ],
+      ],
+    ),
+    backgroundColor: _paper,
+    body: _bars.isEmpty
+        ? const Center(child: Text('本轮没有可定位的小节。'))
+        : SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                            sliver: SliverToBoxAdapter(child: _overview()),
+                          ),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            sliver: SliverList.builder(
+                              itemCount: _selected.end - _selected.start + 1,
+                              itemBuilder: (_, i) => _note(_selected.start + i),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _actions(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+  );
+}

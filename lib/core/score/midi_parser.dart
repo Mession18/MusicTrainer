@@ -114,6 +114,12 @@ class MidiParser {
   final _lines = <(int, int), _Line>{};
   final _meters = SplayTreeMap<int, _Meter>();
   final _tempos = SplayTreeMap<int, int>();
+  // Type 1 files can have hundreds of tracks sharing a dense conductor
+  // timeline. Build it once and share the original immutable points.
+  static const _maxChanges = 4096;
+  late final _clock = _tempoClock();
+  int _remainingChanges = 131072;
+  int? _firstAdjustedTick;
   final _keys = SplayTreeMap<int, ({int fifths, bool minor})>();
   int _eventCount = 0, _noteCount = 0;
   late int _division;
@@ -124,6 +130,63 @@ class MidiParser {
   int _expanded = 0;
 
   MidiParser._();
+
+  List<TempoChange> _tempoClock() {
+    _tempos.putIfAbsent(0, () => 500000);
+    final points = <TempoChange>[];
+    for (final e in _tempos.entries) {
+      final raw = 60000000 / e.value;
+      final bpm = raw.clamp(10.0, 300.0);
+      if (bpm != raw) _firstAdjustedTick ??= e.key;
+      if (points.isNotEmpty && points.last.bpm == bpm) continue;
+      points.add(TempoChange(e.key / _division, bpm));
+      if (points.length >= _maxChanges + 2) break;
+    }
+    return points;
+  }
+
+  List<TempoChange> _tempoFor(int endTick, double raw, List<String> notices) {
+    final clock = _clock;
+    final end = endTick / _division;
+    final bpm = raw.clamp(10.0, 300.0);
+    if (raw != bpm) {
+      notices.add('练习速度已调整为 ${bpm.round()} BPM');
+    } else if (_firstAdjustedTick != null && _firstAdjustedTick! < endTick) {
+      notices.add('超出范围的速度已限制在 10–300 BPM');
+    }
+    var lo = 0, hi = clock.length;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (clock[mid].beat < end) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    // The user's baseline remains the rate at the first played note.
+    // Explicitly restore the earlier rate when playing from the intro.
+    final first = clock.first.bpm == bpm ? 1 : 0;
+    if (first == lo) return const [];
+    final count = lo - first;
+    if (count > _maxChanges || count > _remainingChanges) {
+      notices.add('变速标记过密，按入奏速度练习');
+      return const [];
+    }
+    _remainingChanges -= count;
+    final result = clock.sublist(first, lo);
+    var seconds = 0.0, cursor = 0.0, current = bpm;
+    for (final point in result) {
+      seconds += (point.beat - cursor) * 60 / current;
+      current = point.bpm;
+      cursor = point.beat;
+    }
+    if (seconds + (end - cursor) * 60 / current > 3600) {
+      notices.add('跟随变速将超过一小时，按入奏速度练习');
+      return const [];
+    }
+    notices.add('已读取 ${result.length - (first == 0 ? 1 : 0)} 处变速');
+    return result;
+  }
 
   static List<ImportPart> parse(Uint8List bytes, String name) =>
       MidiParser._()._read(_Reader(bytes), name);
@@ -387,22 +450,14 @@ class MidiParser {
       throw const FormatException('这条旋律的音域无法整体移入 C2–C6，请缩小音域或另选分轨。');
     }
     final octave = 0.clamp(minOct, maxOct);
-    final tempo =
-        _tempos.entries
-            .where((e) => e.key <= events.first.start)
-            .lastOrNull
-            ?.value ??
-        500000;
+    final atEntry = _tempos.lastKeyBefore(events.first.start + 1);
+    final tempo = atEntry == null ? 500000 : _tempos[atEntry]!;
     final raw = 60000000 / tempo;
     final bpm = raw.clamp(10.0, 300.0);
     if (events.last.end * 60 / (_division * bpm) > 3600) throw _tooLong;
     final notices = <String>[
       if (choice != 'solo') '有重叠音，只保留${choice == 'high' ? '高' : '低'}音旋律，请听示范核对',
       if (octave != 0) '已整体${octave > 0 ? '升' : '降'} ${octave.abs()} 个八度以适应大提琴',
-      if (_tempos.values.toSet().length > 1 ||
-          _tempos.keys.any((t) => t > events.first.start))
-        '按入奏时的速度练习，忽略后续变速',
-      if (raw != bpm) '练习速度已调整为 ${bpm.round()} BPM',
       if (_bends.contains((line.track, line.channel))) '忽略弯音',
     ];
     const sharp = [
@@ -516,6 +571,7 @@ class MidiParser {
       start = limit;
     }
     final partKey = 'midi-${line.track}-${line.channel}-$choice';
+    final speeds = _tempoFor(events.last.end, raw, notices);
     final notice = notices.isEmpty ? null : notices.join('。');
     final title = _titles[line.track];
     return ImportPart(
@@ -526,6 +582,7 @@ class MidiParser {
         title: _title,
         composer: label,
         tempoBpm: bpm,
+        tempoChanges: speeds,
         keySignature: signature == null
             ? '未标调号'
             : signatureName(signature.fifths, signature.minor) ?? '未标调号',

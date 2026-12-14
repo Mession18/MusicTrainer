@@ -4,6 +4,7 @@ import 'dart:typed_data' show Int16List;
 import 'package:flutter/foundation.dart';
 import 'package:record/record.dart';
 
+import 'audio_progress.dart';
 import 'note_converter.dart';
 import 'pitch_detector.dart';
 
@@ -14,9 +15,16 @@ enum AudioServiceState { stopped, starting, recording, error }
 class AudioRecorderService {
   static final _shared = AudioRecorderService._();
   factory AudioRecorderService() => _shared;
-  AudioRecorderService._();
+  AudioRecorderService._()
+    : _packets = AudioProgress(const Duration(seconds: 4));
   @visibleForTesting
-  AudioRecorderService.testing(AudioRecorder recorder) : _recorder = recorder;
+  AudioRecorderService.testing(
+    AudioRecorder recorder, {
+    Duration packetTimeout = const Duration(seconds: 4),
+  }) : _recorder = recorder,
+       _packets = AudioProgress(packetTimeout);
+
+  final AudioProgress _packets;
 
   AudioRecorder? _recorder;
   AudioRecorder get _input => _recorder ??= AudioRecorder();
@@ -124,6 +132,7 @@ class AudioRecorderService {
             _subscription = stream.listen(
               (chunk) {
                 if (!valid() || chunk.isEmpty) return;
+                _packets.tick();
                 onPcm?.call(chunk);
                 // Bound latency on slow devices. Reset the overlap after a gap.
                 if (pending >= 6) {
@@ -139,11 +148,17 @@ class AudioRecorderService {
               onError: (Object _) => interrupted(),
               onDone: interrupted,
             );
-            _recorderState = _input.onStateChanged().listen((s) {
-              if (s == RecordState.pause || s == RecordState.stop) {
-                interrupted();
-              }
-            }, onError: (Object _) => interrupted());
+            _recorderState = _input.onStateChanged().listen(
+              (s) {
+                if (s == RecordState.pause || s == RecordState.stop) {
+                  interrupted();
+                }
+              },
+              onError: (Object _) => interrupted(),
+              onDone: interrupted,
+            );
+            if (!valid()) return false;
+            _packets.start(interrupted);
             _set(AudioServiceState.recording);
             return true;
           } catch (e) {
@@ -174,22 +189,31 @@ class AudioRecorderService {
   }
 
   Future<void> _close() async {
+    _packets.stop();
     _worker?.kill(priority: Isolate.immediate);
     _worker = null;
     _output?.close();
     _output = null;
-    await _recorderState?.cancel();
+    // A disconnected input may reject stream cancellation. Always attempt
+    // both subscriptions and the native stop before accepting a new lease.
+    final subscriptions = [_recorderState, _subscription];
     _recorderState = null;
-    await _subscription?.cancel();
     _subscription = null;
+    for (final sub in subscriptions.nonNulls) {
+      try {
+        await sub.cancel().timeout(const Duration(seconds: 2));
+      } catch (e) {
+        debugPrint('Microphone stream close failed: $e');
+      }
+    }
     if (_nativeOpen) {
       _nativeOpen = false;
       try {
-        await _input.stop();
+        await _input.stop().timeout(const Duration(seconds: 3));
       } catch (e) {
         debugPrint('Microphone stop failed: $e');
         try {
-          await _input.dispose();
+          await _input.dispose().timeout(const Duration(seconds: 2));
         } catch (_) {}
         _recorder = null;
       }

@@ -17,12 +17,20 @@ double scoreBeatAt(
   double bpm,
   double length, {
   required bool loop,
+  TempoMap? timeline,
+  double origin = 0,
 }) {
-  final seconds = position.inMicroseconds / 1000000;
-  if (!loop) return seconds * bpm / 60;
-  final samples = (length * 60 * scoreSampleRate / bpm).round();
-  if (samples <= 0) return 0;
-  return ((seconds * scoreSampleRate).round() % samples) * length / samples;
+  var seconds = position.inMicroseconds / 1000000;
+  if (loop) {
+    final pass =
+        timeline?.secondsBetween(origin, origin + length, bpm) ??
+        length * 60 / bpm;
+    final samples = (pass * scoreSampleRate).round();
+    if (samples <= 0) return origin;
+    seconds = ((seconds * scoreSampleRate).round() % samples) * pass / samples;
+  }
+  return timeline?.beatAfter(origin, seconds, bpm) ??
+      origin + seconds * bpm / 60;
 }
 
 /// Render PCM in blocks so a long imported score doesn't need a whole-song
@@ -62,8 +70,6 @@ class ScoreWave {
   final int sampleRate;
   final double volume;
 
-  int _sample(double beat) => (beat * 60 * sampleRate / tempoBpm).round();
-
   Iterable<Uint8List> chunks() sync* {
     if (tempoBpm <= 0 ||
         !tempoBpm.isFinite ||
@@ -84,6 +90,14 @@ class ScoreWave {
     );
     if (notes.isEmpty) throw ArgumentError('练习范围为空');
     final origin = notes.first.startBeat;
+    final timeline = score.timeline;
+    int sample(double beat) =>
+        (timeline.secondsBetween(origin, beat, tempoBpm) * sampleRate).round();
+    // Reject unrepresentable WAV sizes before allocating instruments.
+    if (sample(notes.last.startBeat + notes.last.durationBeats) * 2 + 36 >
+        0xffffffff) {
+      throw ArgumentError('乐谱超出 WAV 长度上限');
+    }
     int end = 0;
     if (includeMelody && cello == null) throw ArgumentError('缺少大提琴音源');
     int fadeIn = 0;
@@ -96,7 +110,7 @@ class ScoreWave {
     for (var i = 0; i < notes.length; i++) {
       final n = notes[i];
       final attackIndex = i;
-      final start = _sample(n.startBeat - origin);
+      final start = sample(n.startBeat);
       // A tie crosses a printed bar line but produces only one attack.
       // Operate on the selected slice, so A can also start inside a tie.
       while (!n.isRest &&
@@ -108,9 +122,7 @@ class ScoreWave {
               1e-6) {
         i++;
       }
-      final stop = _sample(
-        notes[i].startBeat + notes[i].durationBeats - origin,
-      );
+      final stop = sample(notes[i].startBeat + notes[i].durationBeats);
       if (start < 0 || stop <= start) {
         throw ArgumentError('音符起点或时值无效');
       }
@@ -118,9 +130,10 @@ class ScoreWave {
       if (!includeMelody || n.isRest || n.midi <= 0) continue;
       final next = i + 1 < notes.length ? notes[i + 1] : null;
       final joins =
-          next != null &&
-          !next.isRest &&
-          _sample(next.startBeat - origin) == stop;
+          next != null && !next.isRest && sample(next.startBeat) == stop;
+      final nextFrames = joins
+          ? sample(next.startBeat + next.durationBeats) - stop
+          : 0;
       final same = joins && next.midi == n.midi;
       phraseStart ??= start;
       if (!joins) {
@@ -136,7 +149,7 @@ class ScoreWave {
               ? bowPlan.marks[startIndex + i + 1] == BowMark.carry
               : next.measureNumber == n.measureNumber &&
                     duration > sampleRate * .30 &&
-                    _sample(next.durationBeats) > sampleRate * .30);
+                    nextFrames > sampleRate * .30);
       // A new bow has a shorter overlap than a slur. Limit each overlap
       // on both sides, so a short following note still has a clear attack.
       final tail = joins
@@ -152,7 +165,7 @@ class ScoreWave {
                           ? .052
                           : .033))
                   .round(),
-              math.min(duration ~/ 4, _sample(next.durationBeats) ~/ 4),
+              math.min(duration ~/ 4, nextFrames ~/ 4),
             )
           : 0;
       final short = duration < .24 * sampleRate;
@@ -202,7 +215,7 @@ class ScoreWave {
       if (pianoBank == null) throw ArgumentError('缺少钢琴音源');
       accompaniment = pianoBank!.sequence(
         notes: piano,
-        sample: (beat) => _sample(beat - origin),
+        sample: sample,
         rate: sampleRate,
         end: end,
         volume: pianoVolume.clamp(0.0, 1.0),
@@ -211,7 +224,7 @@ class ScoreWave {
     if (includeMetronome) {
       for (final measure in score.measures) {
         for (final beat in measure.clickBeats) {
-          final start = _sample(beat - origin);
+          final start = sample(beat);
           if (start < 0 || start >= end) continue;
           final strong = measure.beatNumberAt(beat) == 1;
           events.add(

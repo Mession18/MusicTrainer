@@ -14,22 +14,32 @@ import '../core/score/score_import.dart';
 import '../core/score/score_model.dart';
 import 'sheet_music_painter.dart';
 
+enum ScoreExample {
+  flow('Flow.musicxml', '流光', '变速与五、六、七连音 · 8 小节'),
+  willow('Willow.musicxml', '柳岸', '三连音与钢琴伴奏 · 8 小节');
+
+  const ScoreExample(this.file, this.title, this.caption);
+  final String file, title, caption;
+}
+
 /// Both the music library and the study-book attachment flow go through this
 /// preview. Android providers may assign MSCZ/MXL a generic binary MIME type.
 Future<MusicalScore?> pickPracticeScore(
   BuildContext context, {
   bool link = false,
-  bool example = false,
+  ScoreExample? example,
   ValueChanged<bool>? onPiano,
 }) async {
-  final source = example ? await _example() : await _pickFile(context);
+  final source = example == null
+      ? await _pickFile(context)
+      : await _example(example);
   if (!context.mounted || source == null) return null;
   final part = await Navigator.of(context).push<ImportPart>(
     MaterialPageRoute(
       builder: (_) => ImportScoreScreen(
         source: source,
         link: link,
-        piano: example,
+        piano: example != null,
         onPiano: onPiano,
       ),
     ),
@@ -38,9 +48,9 @@ Future<MusicalScore?> pickPracticeScore(
   return PracticeHistoryManager().addImport(source, part);
 }
 
-Future<ScoreImport> _example() async {
-  final asset = await rootBundle.load('examples/Willow.musicxml');
-  return ScoreImport.read(Uint8List.sublistView(asset), 'Willow.musicxml');
+Future<ScoreImport> _example(ScoreExample example) async {
+  final asset = await rootBundle.load('examples/${example.file}');
+  return ScoreImport.read(Uint8List.sublistView(asset), example.file);
 }
 
 Future<ScoreImport?> _pickFile(BuildContext context) async {
@@ -89,8 +99,59 @@ class _ImportScoreState extends State<ImportScoreScreen> {
   MusicalScore get score => part.score!;
   late PianoArrangement parts = PianoArrangement(score);
   late bool piano = widget.piano && parts.keyboards.isNotEmpty;
-  int _triplets() => score.allNotes.where((n) => n.tripletIndex == 0).length;
-  late int triplets = _triplets();
+  String _groupSummary() {
+    final counts = <String, int>{};
+    for (final n in score.allNotes) {
+      if (n.tupletIndex == 0) {
+        counts.update(n.tupletLabel, (v) => v + 1, ifAbsent: () => 1);
+      }
+    }
+    return counts.entries.map((e) => '${e.value} 组${e.key}').join('、');
+  }
+
+  late String groups = _groupSummary();
+  late List<(int, double)> segments = _segments();
+
+  // Preview from the note containing the change. A mark inside a held
+  // note should be audible without cutting off the attack.
+  List<(int, double)> _segments() {
+    final notes = score.allNotes;
+    if (score.tempoChanges.isEmpty) return [];
+    var at = _first;
+    final result = [
+      (at, score.timeline.bpmAt(notes[at].startBeat, score.tempoBpm)),
+    ];
+    for (final mark in score.tempoChanges) {
+      if (mark.beat <= notes[_first].startBeat + 1e-7) continue;
+      while (at + 1 < notes.length &&
+          notes[at + 1].startBeat <= mark.beat + 1e-7) {
+        at++;
+      }
+      if (mark.beat >= notes.last.startBeat + notes.last.durationBeats) break;
+      if (result.last.$1 != at) result.add((at, mark.bpm));
+    }
+    return result;
+  }
+
+  void _previewFrom(int start) {
+    _stop();
+    setState(() {
+      _first = index = start;
+      _end = _previewEnd();
+    });
+    final staff = _staffKey.currentContext;
+    if (staff != null) {
+      unawaited(
+        Scrollable.ensureVisible(
+          staff,
+          duration: const Duration(milliseconds: 220),
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ),
+      );
+    }
+    unawaited(_listen());
+  }
+
   late int index = _first;
   late int _first = score.allNotes.indexWhere((n) => !n.isRest);
   late int _end = _previewEnd();
@@ -98,6 +159,7 @@ class _ImportScoreState extends State<ImportScoreScreen> {
   bool _playing = false;
   String? _warning;
   final scroll = ScrollController();
+  final _staffKey = GlobalKey();
 
   ImportPart _preferred() {
     final available = widget.source.parts.where((p) => p.score != null);
@@ -152,7 +214,11 @@ class _ImportScoreState extends State<ImportScoreScreen> {
 
   int _previewEnd() {
     final notes = score.allNotes, first = _first;
-    final until = notes[first].startBeat + score.tempoBpm / 5;
+    final until = score.timeline.beatAfter(
+      notes[first].startBeat,
+      12,
+      score.tempoBpm,
+    );
     var last = first;
     while (last + 1 < notes.length &&
         notes[last + 1].startBeat + notes[last + 1].durationBeats <= until) {
@@ -164,9 +230,14 @@ class _ImportScoreState extends State<ImportScoreScreen> {
   void _move(Duration time) {
     if (!mounted || !_playing) return;
     final notes = score.allNotes;
-    final beat =
-        notes[_first].startBeat +
-        scoreBeatAt(time, score.tempoBpm, 0, loop: false);
+    final beat = scoreBeatAt(
+      time,
+      score.tempoBpm,
+      0,
+      loop: false,
+      origin: notes[_first].startBeat,
+      timeline: score.timeline,
+    );
     var current = index;
     while (current < _end && notes[current + 1].startBeat <= beat) {
       current++;
@@ -275,8 +346,9 @@ class _ImportScoreState extends State<ImportScoreScreen> {
       part = result;
       parts = PianoArrangement(score);
       piano = false;
-      triplets = _triplets();
+      groups = _groupSummary();
       _first = score.allNotes.indexWhere((n) => !n.isRest);
+      segments = _segments();
       _end = _previewEnd();
       index = _first;
       _warning = null;
@@ -356,6 +428,7 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                       ),
                       const SizedBox(height: 12),
                       Card(
+                        key: _staffKey,
                         margin: EdgeInsets.zero,
                         child: Column(
                           children: [
@@ -379,7 +452,14 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                                             ? Icons.stop_rounded
                                             : Icons.play_arrow_rounded,
                                       ),
-                                      label: Text(_playing ? '停止' : '试听开头'),
+                                      label: Text(
+                                        _playing
+                                            ? '停止'
+                                            : segments.isNotEmpty &&
+                                                  _first != segments.first.$1
+                                            ? '试听选段'
+                                            : '试听开头',
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -396,6 +476,35 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                           ],
                         ),
                       ),
+                      if (segments.length > 1) ...[
+                        const SizedBox(height: 14),
+                        const Text(
+                          '按原谱变速 · 点选起点试听',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          height: 58,
+                          child: ListView.separated(
+                            key: const ValueKey('tempo-preview'),
+                            scrollDirection: Axis.horizontal,
+                            itemCount: segments.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (_, i) {
+                              final (start, bpm) = segments[i];
+                              return ChoiceChip(
+                                selected: _first == start,
+                                showCheckmark: false,
+                                label: Text(
+                                  '第 ${notes[start].measureNumber} 小节 · ${bpm.round()} BPM',
+                                ),
+                                onSelected: (_) => _previewFrom(start),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                       if (parts.keyboards.isNotEmpty)
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -409,12 +518,10 @@ class _ImportScoreState extends State<ImportScoreScreen> {
                             setState(() => piano = on);
                           },
                         ),
-                      if (triplets > 0)
+                      if (groups.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            '共 $triplets 组三连音。标有 3 的地方，把原来两个音的时间均分成三份。',
-                          ),
+                          child: Text('共 $groups。按括线上的数字均分这段时间，下一拍要落稳。'),
                         ),
                       const SizedBox(height: 14),
                       if (part.notice case final message?)

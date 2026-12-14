@@ -81,7 +81,12 @@ class NoteReviewSummary {
         if (result.short ||
             (n.durationBeats >= 1.5 &&
                 report.tempoBpm > 0 &&
-                n.durationBeats * 60000 / report.tempoBpm >= 800)) {
+                report.score.timeline.secondsBetween(
+                      n.startBeat,
+                      n.startBeat + n.durationBeats,
+                      report.tempoBpm,
+                    ) >=
+                    .8)) {
           observed |= ReviewSkill.duration.bit;
         }
         if (result.short) problems |= ReviewSkill.duration.bit;

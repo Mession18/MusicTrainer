@@ -23,7 +23,7 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
     super.dispose();
   }
 
-  Future<void> _import({bool example = false}) async {
+  Future<void> _import({ScoreExample? example}) async {
     setState(() => _isImporting = true);
     try {
       var piano = false;
@@ -201,17 +201,26 @@ class _ScoreLibraryViewState extends State<ScoreLibraryView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Material(
-                        color: const Color(0xffdceee3),
+                        color: const Color(0xffe4f0e8),
                         borderRadius: BorderRadius.circular(16),
                         clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          leading: const Icon(Icons.piano_outlined),
-                          title: const Text('试试示例曲《柳岸》'),
-                          subtitle: const Text('三连音与钢琴伴奏 · 8 小节'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: _isImporting
-                              ? null
-                              : () => _import(example: true),
+                        child: Column(
+                          children: [
+                            for (final example in ScoreExample.values)
+                              ListTile(
+                                leading: Icon(
+                                  example == ScoreExample.flow
+                                      ? Icons.speed_rounded
+                                      : Icons.piano_outlined,
+                                ),
+                                title: Text('试试示例曲《${example.title}》'),
+                                subtitle: Text(example.caption),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: _isImporting
+                                    ? null
+                                    : () => _import(example: example),
+                              ),
+                          ],
                         ),
                       ),
                     ),

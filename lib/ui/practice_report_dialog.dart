@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/cello/cello_constants.dart';
 import '../core/score/practice_diagnostic_engine.dart';
 import '../core/score/practice_history_manager.dart';
+import 'measure_review_screen.dart';
 import 'position_screen.dart';
 import 'practice_screen.dart';
 import 'practice_settings.dart';
@@ -102,6 +103,30 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
     }
   }
 
+  Future<void> _reviewMeasures() async {
+    final choice = await Navigator.of(context).push<MeasurePracticeChoice>(
+      MaterialPageRoute(
+        builder: (_) => MeasureReviewScreen(
+          report: widget.report,
+          guided: _guided,
+          onReplay: widget.onReplay == null ? null : _replay,
+          onStopReplay: widget.onStopReplay,
+          allowLoop:
+              widget.onReturnToPhrase == null && widget.onPracticeRange != null,
+          allowRetest:
+              widget.onReturnToPhrase == null && widget.onRetestRange != null,
+        ),
+      ),
+    );
+    if (!mounted || _closed || choice == null) return;
+    final practice = choice.loop
+        ? widget.onPracticeRange
+        : widget.onRetestRange;
+    if (practice == null) return;
+    _close();
+    practice(choice.start, choice.end);
+  }
+
   void _openExercise(SkillDiagnosticItem item) {
     final navigator = Navigator.of(context);
     final group = item.recommendedPositionIndex;
@@ -147,7 +172,7 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
             )
           else ...[
             Text(
-              '${r.adaptive ? "基准速度" : "速度"}  ${tempoLabel(before.tempoBpm)} → ${tempoLabel(r.tempoBpm)} BPM',
+              '${r.adaptive || r.score.tempoChanges.isNotEmpty ? "基准速度" : "速度"}  ${tempoLabel(before.tempoBpm)} → ${tempoLabel(r.tempoBpm)} BPM',
             ),
             Text('音准率  ${before.accuracy}% → ${r.overallScore}%'),
           ],
@@ -490,7 +515,11 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                             ),
                             if (!_guided && r.tempoBpm > 0)
                               Text(
-                                '${r.adaptive ? "跟速 · 基准" : "跟节拍  · "} ${tempoLabel(r.tempoBpm)} BPM${changedTempo ? '（原速 ${tempoLabel(r.score.tempoBpm)}）' : ''}',
+                                '${r.adaptive
+                                    ? "跟速 · 基准"
+                                    : r.score.tempoChanges.isNotEmpty
+                                    ? "原谱变速 · 基准"
+                                    : "跟节拍  · "} ${tempoLabel(r.tempoBpm)} BPM${changedTempo ? '（原速 ${tempoLabel(r.score.tempoBpm)}）' : ''}',
                                 style: const TextStyle(
                                   color: Color(0xffcae6d7),
                                 ),
@@ -532,6 +561,18 @@ class _PracticeReportDialogState extends State<PracticeReportDialog> {
                                 child: const Text(
                                   '回到原段跟练',
                                   textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                          if (MeasureReviewScreen.available(r))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: OutlinedButton.icon(
+                                onPressed: _reviewMeasures,
+                                icon: const Icon(Icons.view_week_outlined),
+                                label: const Text('小节复盘'),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
                                 ),
                               ),
                             ),

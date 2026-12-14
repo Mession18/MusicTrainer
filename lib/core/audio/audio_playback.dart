@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 
+import 'audio_progress.dart';
+
 /// One reusable player for each independently audible track. Commands are
 /// serialized per player. A stop or replacement invalidates outstanding work
 /// synchronously, even when the native player is still being prepared.
@@ -14,7 +16,21 @@ class PlaybackChannel {
     required this.onError,
     this.onPosition,
     this.onComplete,
-  });
+    Duration progressTimeout = const Duration(seconds: 4),
+  }) : _progress = AudioProgress(progressTimeout);
+
+  final AudioProgress _progress;
+  Duration? _lastPosition;
+
+  void _monitor() {
+    if (onPosition == null || !playing) return;
+    _lastPosition = null;
+    final version = _version;
+    _progress.start(() {
+      if (version != _version || _active != version) return;
+      _nativeError(TimeoutException('乐谱播放进度中断'), StackTrace.current);
+    });
+  }
 
   final Future<AudioPlayer> Function() createPlayer;
   final void Function(Object error, StackTrace stack) onError;
@@ -42,6 +58,7 @@ class PlaybackChannel {
       } catch (e, stack) {
         // A failed prepare/seek can leave the platform player unusable.
         // Drop it and construct a fresh instance on the next request.
+        _progress.stop();
         final failed = _player;
         _player = null;
         _looping = false;
@@ -50,7 +67,7 @@ class PlaybackChannel {
         if (version == _version) onError(e, stack);
         if (failed != null) {
           try {
-            await failed.dispose();
+            await failed.dispose().timeout(const Duration(seconds: 3));
           } catch (error, trace) {
             if (version == _version) onError(error, trace);
           }
@@ -70,6 +87,10 @@ class PlaybackChannel {
     // Release on stop so a native asynchronous seek(0) cannot race a replay.
     await player.setReleaseMode(ReleaseMode.release);
     await player.setPlayerMode(PlayerMode.mediaPlayer);
+    void error(Object problem, StackTrace trace) {
+      if (_player == player) _nativeError(problem, trace);
+    }
+
     if (onPosition == null) {
       player.positionUpdater = null;
     } else {
@@ -78,15 +99,20 @@ class PlaybackChannel {
             _active == _version &&
             !_seeking &&
             player.state == PlayerState.playing) {
+          if (_lastPosition != time) {
+            _progress.tick();
+            _lastPosition = time;
+          }
           onPosition!(time);
         }
-      }, onError: _nativeError);
+      }, onError: error);
     }
     player.onPlayerComplete.listen((_) {
       if (_player != player || _active != _version) return;
       _active = null;
+      _progress.stop();
       onComplete?.call();
-    }, onError: _nativeError);
+    }, onError: error);
     return player;
   }
 
@@ -168,6 +194,7 @@ class PlaybackChannel {
   }) {
     if (_disposed) return Future.value(false);
     final version = ++_version;
+    _progress.stop();
     _active = null;
     final gain = volume.clamp(0.0, 1.0);
     return _run(version, () async {
@@ -182,17 +209,22 @@ class PlaybackChannel {
         _looping = true;
         if (version != _version) return;
       }
-      await player.setSource(DeviceFileSource(file.path));
+      await player
+          .setSource(DeviceFileSource(file.path))
+          .timeout(const Duration(seconds: 15));
       if (version != _version) return;
       if (startMs > 0) {
-        await player.seek(Duration(milliseconds: startMs));
+        await player
+            .seek(Duration(milliseconds: startMs))
+            .timeout(const Duration(seconds: 5));
       }
       await player.setVolume(startMs > 0 ? 0 : gain);
       if (version != _version) return;
-      await player.resume();
+      await player.resume().timeout(const Duration(seconds: 5));
       if (version != _version) return;
       _active = version;
       _gain = gain;
+      _monitor();
       if (startMs > 0) await _fadeIn(player, gain);
     });
   }
@@ -206,16 +238,18 @@ class PlaybackChannel {
       if (_active != _version || player == null || request != _seekNumber) {
         return;
       }
+      _progress.stop();
       _seeking = true;
       try {
         await _fadeOut(player);
         if (!playing || request != _seekNumber) return;
-        await player.seek(position);
+        await player.seek(position).timeout(const Duration(seconds: 5));
         if (_active == _version && player.state == PlayerState.playing) {
           await _fadeIn(player, _gain);
         }
       } finally {
         _seeking = false;
+        _monitor();
       }
     });
   }
@@ -225,18 +259,21 @@ class PlaybackChannel {
       if (state != PlayerState.playing) return;
       await _fadeOut(_player!);
       await _player!.pause();
+      _progress.stop();
     });
   }
 
   Future<void> resume() async {
     await _run(_version, () async {
       if (state != PlayerState.paused) return;
-      await _player!.resume();
+      await _player!.resume().timeout(const Duration(seconds: 5));
+      _monitor();
       await _fadeIn(_player!, _gain);
     });
   }
 
   Future<void> stop() async {
+    _progress.stop();
     _active = null;
     await _run(++_version, _halt);
   }

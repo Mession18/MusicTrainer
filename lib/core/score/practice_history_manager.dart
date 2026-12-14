@@ -363,6 +363,7 @@ class PracticeHistoryManager {
     composer: s.composer,
     keySignature: s.keySignature,
     tempoBpm: s.tempoBpm,
+    tempoChanges: s.tempoChanges,
     stageLevel: '我的导入',
     difficultyStars: s.difficultyStars,
     tags: s.tags,

@@ -84,6 +84,57 @@ void main() {
       expect(channel.playing, isTrue);
     },
   );
+  test(
+    'frozen positions fail once, retry, seek, pause and completion remain independent',
+    () async {
+      final player = _FakePlayer();
+      final errors = <Object>[];
+      final lost = Completer<void>();
+      final channel = PlaybackChannel(
+        createPlayer: () async => player,
+        onPosition: (_) {},
+        onError: (e, _) {
+          errors.add(e);
+          if (!lost.isCompleted) lost.complete();
+        },
+        progressTimeout: const Duration(milliseconds: 200),
+      );
+      addTearDown(channel.dispose);
+      expect(
+        await channel.play(() async => File('stalled'), volume: .75),
+        isTrue,
+      );
+      const frozen = Duration(milliseconds: 350);
+      player.positions.add(frozen);
+      final duplicates = Timer.periodic(const Duration(milliseconds: 30), (_) {
+        player.positions.add(frozen);
+      });
+      addTearDown(duplicates.cancel);
+      await lost.future.timeout(const Duration(seconds: 4));
+      duplicates.cancel();
+      await channel.stop();
+      expect(channel.playing, isFalse);
+      expect(errors.single, isA<TimeoutException>());
+      expect(await channel.play(() async => File('retry'), volume: .5), isTrue);
+      for (int i = 1; i <= 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 42));
+        player.positions.add(Duration(milliseconds: i * 42));
+      }
+      expect(channel.playing, isTrue);
+      await channel.seek(const Duration(milliseconds: 500));
+      await channel.pause();
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      expect(player.state, PlayerState.paused);
+      await channel.resume();
+      expect(player.volume, closeTo(.5, 1e-6));
+      expect(channel.playing, isTrue);
+      player.state = PlayerState.completed;
+      player.complete.add(null);
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      expect(errors, hasLength(1));
+    },
+  );
+
   final bank = CelloBank.decode(File(CelloBank.asset).readAsBytesSync());
   test('A–B cycles share continuous PCM and map back to the written beat', () {
     final score = _score([
@@ -537,6 +588,11 @@ class _FakePlayer implements AudioPlayer {
   @override
   Future<void> seek(Duration position) async {
     positions.add(position);
+  }
+
+  @override
+  Future<void> pause() async {
+    state = PlayerState.paused;
   }
 
   @override

@@ -203,7 +203,8 @@ class _SheetMusicWidgetState extends State<SheetMusicWidget> {
 class _StaffIndex {
   final bars = <int>[];
   final naturals = <bool>[];
-  final tripletStarts = <int>{};
+  final tupletStarts = <int>{};
+  int overhang = 2;
   double minY = ScoreCanvasPainter.staffTop - 17;
   double maxY =
       ScoreCanvasPainter.staffTop + 4 * ScoreCanvasPainter.lineSpacing + 17;
@@ -219,11 +220,17 @@ class _StaffIndex {
       for (final (local, n) in measure.notes.indexed) {
         // Group by notation, including rests. Never infer a tuplet from
         // quantized MIDI durations or join fragments across a bar line.
-        if (n.tripletIndex == 0 &&
-            local + 2 < measure.notes.length &&
-            measure.notes[local + 1].tripletIndex == 1 &&
-            measure.notes[local + 2].tripletIndex == 2) {
-          tripletStarts.add(bars.length);
+        if (n.tupletIndex == 0 &&
+            local + n.tupletSize <= measure.notes.length) {
+          final group = measure.notes.getRange(local, local + n.tupletSize);
+          if (group.indexed.every(
+            (entry) =>
+                entry.$2.tupletIndex == entry.$1 &&
+                entry.$2.tupletSize == n.tupletSize,
+          )) {
+            tupletStarts.add(bars.length);
+            overhang = math.max(overhang, n.tupletSize - 1);
+          }
         }
         bars.add(index);
         if (n.isRest) {
@@ -319,13 +326,12 @@ class ScoreCanvasPainter extends CustomPainter {
     final row = (height / 12).clamp(11.0, 17.0);
     final layout = _layouts[score] ??= _StaffIndex(score);
     final changed = layout.meterChanges;
-    // The two spare columns include a triplet's first note even when
-    // only the hook over its third note is visible at the left edge.
+    // Keep the group start visible to the painter until the last hook exits.
     var from = 0, until = notes.length;
     final pos = viewport?.positions.singleOrNull;
     if (pos != null && pos.hasPixels && pos.hasViewportDimension) {
       final offset = (pos.pixels - firstX) / noteSpacing;
-      from = math.max(0, offset.floor() - 2);
+      from = math.max(0, offset.floor() - layout.overhang);
       until = math.min(
         notes.length,
         (offset + pos.viewportDimension / noteSpacing).ceil() + 3,
@@ -334,7 +340,7 @@ class ScoreCanvasPainter extends CustomPainter {
     final headerBottom = row * ((_hasBows ? 2.2 : 1.4) + (changed ? 1 : 0));
     // A score-wide band avoids collisions with bow arcs and meter changes,
     // and keeps the staff stationary when a triplet enters the viewport.
-    final top = headerBottom + (layout.tripletStarts.isEmpty ? 0 : row * 1.15);
+    final top = headerBottom + (layout.tupletStarts.isEmpty ? 0 : row * 1.15);
     final bottom = height - row * 3.15;
     final minY = layout.minY, maxY = layout.maxY;
     final scale = math.min(1.0, (bottom - top) / (maxY - minY));
@@ -381,8 +387,8 @@ class ScoreCanvasPainter extends CustomPainter {
           );
         }
       }
-      if (note.tripletIndex == 0 && layout.tripletStarts.contains(i)) {
-        _drawTriplet(canvas, i, headerBottom, row);
+      if (note.tupletIndex == 0 && layout.tupletStarts.contains(i)) {
+        _drawTuplet(canvas, i, note.tupletSize, headerBottom, row);
       }
       _drawLabels(canvas, note, i, bottom, row);
     }
@@ -462,14 +468,20 @@ class ScoreCanvasPainter extends CustomPainter {
       a.timeSignatureNumerator != b.timeSignatureNumerator ||
       a.timeSignatureDenominator != b.timeSignatureDenominator;
 
-  void _drawTriplet(Canvas canvas, int first, double top, double row) {
+  void _drawTuplet(
+    Canvas canvas,
+    int first,
+    int count,
+    double top,
+    double row,
+  ) {
     // Cutting a practice range through the group does not change the
     // written rhythm. Dim only groups entirely outside the selected range.
-    final ink = _inside(first) || _inside(first + 1) || _inside(first + 2)
+    final ink = Iterable.generate(count, (i) => first + i).any(_inside)
         ? const Color(0xff173f37)
         : _outsideInk;
-    final center = _x(first + 1);
-    final left = _x(first) - 7, right = _x(first + 2) + 7;
+    final left = _x(first) - 7, right = _x(first + count - 1) + 7;
+    final center = (left + right) / 2;
     final y = top + row * .55;
     final hook = row * .36;
     canvas.drawPath(
@@ -486,7 +498,7 @@ class ScoreCanvasPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
-    _musicLabel(canvas, '3', center, y, math.min(row, 14), color: ink);
+    _musicLabel(canvas, '$count', center, y, math.min(row, 14), color: ink);
   }
 
   void _drawBows(Canvas canvas, double row) {

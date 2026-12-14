@@ -2,6 +2,9 @@ import '../audio/note_converter.dart';
 import '../cello/cello_constants.dart';
 import '../cello/fingerboard_mapper.dart';
 import 'piano_part.dart';
+import 'tempo_map.dart';
+
+export 'tempo_map.dart';
 
 enum ScoreClef {
   bass, // F clef (standard cello)
@@ -23,11 +26,20 @@ class ScoreNote {
   /// Continues the preceding note at the same pitch, without a new attack.
   final bool tiedFromPrevious;
 
-  /// Index within an equal-valued 3:2 triplet (including rests). Playback
-  /// and analysis always use the performed duration, not the printed value.
-  final int? tripletIndex;
-  double get writtenBeats =>
-      tripletIndex == null ? durationBeats : durationBeats * 1.5;
+  /// Zero-based position within an equal-valued group, including rests.
+  /// Retain the original triplet constructor for MIDI and existing callers.
+  final int? tupletIndex;
+  final int tupletSize, tupletNormal;
+  int? get tripletIndex => tupletSize == 3 ? tupletIndex : null;
+  double get writtenBeats => tupletIndex == null
+      ? durationBeats
+      : durationBeats * tupletSize / tupletNormal;
+  String get tupletLabel => switch (tupletSize) {
+    5 => '五连音',
+    6 => '六连音',
+    7 => '七连音',
+    _ => '三连音',
+  };
   final ScoreClef clef;
   final String? accidental; // '#', 'b', null
   final CelloFingering? recommendedFingering;
@@ -60,11 +72,15 @@ class ScoreNote {
     required this.measureNumber,
     this.isRest = false,
     this.tiedFromPrevious = false,
-    this.tripletIndex,
+    int? tripletIndex,
+    int? tupletIndex,
+    this.tupletSize = 3,
+    this.tupletNormal = 2,
     this.clef = ScoreClef.bass,
     String? accidental,
     CelloFingering? fingering,
-  }) : accidental =
+  }) : tupletIndex = tupletIndex ?? tripletIndex,
+       accidental =
            accidental ??
            (noteName.endsWith('#')
                ? '#'
@@ -158,6 +174,8 @@ class MusicalScore {
   final String composer;
   final String keySignature;
   final double tempoBpm;
+  final List<TempoChange> tempoChanges;
+  late final TempoMap timeline = TempoMap(tempoBpm, tempoChanges);
   final String stageLevel;
   final int difficultyStars;
   final List<String> tags;
@@ -172,13 +190,15 @@ class MusicalScore {
     required this.composer,
     this.keySignature = 'C',
     this.tempoBpm = 80.0,
+    List<TempoChange> tempoChanges = const [],
     this.stageLevel = '初级进阶',
     this.difficultyStars = 2,
     this.tags = const [],
     this.teachingFocus = '饱满运弓，音准与节奏自检',
     required this.measures,
     this.pianoSources = const PianoSources(),
-  }) : allNotes = measures.expand((m) => m.notes).toList();
+  }) : tempoChanges = List.unmodifiable(tempoChanges),
+       allNotes = measures.expand((m) => m.notes).toList();
 
   /// Start at the first bar with music, retaining its initial rests.
   /// Player settings can still restore the full introduction.
