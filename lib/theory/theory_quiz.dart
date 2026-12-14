@@ -21,12 +21,18 @@ class TheoryQuiz extends StatefulWidget {
   final TheoryProgress progress;
   final List<TheoryQuestion> questions;
   final TheoryAudio? audio;
+
+  /// Zero selects the placement paper. Units are numbered starting at one.
+  final int? assessment;
+  final Widget Function(TheoryLesson lesson)? studyBuilder;
   const TheoryQuiz({
     super.key,
     required this.title,
     required this.progress,
     required this.questions,
     this.audio,
+    this.assessment,
+    this.studyBuilder,
   }) : assert(questions.length > 0);
   @override
   State<TheoryQuiz> createState() => _TheoryQuizState();
@@ -44,7 +50,8 @@ class _TheoryQuizState extends State<TheoryQuiz> {
   final _clock = Stopwatch();
   final _position = ValueNotifier<int>(-1);
   int _index = 0, _version = 0, _anchor = -1, _delay = 0;
-  bool _listened = false, _summary = false;
+  bool _listened = false, _summary = false, _correction = false;
+  bool get _checking => widget.assessment != null && !_correction;
   bool? _correct;
   RhythmReview? _rhythm;
   String? _response, _error;
@@ -150,6 +157,9 @@ class _TheoryQuizState extends State<TheoryQuiz> {
     _correct = correct;
     if (!correct) _errors.add(q);
     widget.progress.answer(q, correct);
+    if (_checking && _index + 1 == _questions.length) {
+      widget.progress.finishCheck(widget.assessment!, _questions, _errors);
+    }
   }
 
   void _choose(String choice) {
@@ -198,6 +208,7 @@ class _TheoryQuizState extends State<TheoryQuiz> {
   void _retry() {
     if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() {
+      _correction = true;
       _questions = List.of(_errors);
       _errors.clear();
       _index = 0;
@@ -317,18 +328,19 @@ class _TheoryQuizState extends State<TheoryQuiz> {
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: _amber)),
             ],
-            ExpansionTile(
-              key: ValueKey('guide-${q.id}'),
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 8),
-              title: const Text(
-                '知识提示',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            if (!_checking || _answered)
+              ExpansionTile(
+                key: ValueKey('guide-${q.id}'),
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text(
+                  '知识提示',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                children: [Text(guide, style: const TextStyle(height: 1.6))],
               ),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              children: [Text(guide, style: const TextStyle(height: 1.6))],
-            ),
           ],
         ),
       ),
@@ -410,7 +422,10 @@ class _TheoryQuizState extends State<TheoryQuiz> {
                       margin: const EdgeInsets.symmetric(horizontal: 2),
                       decoration: BoxDecoration(
                         color: _answered
-                            ? (_written[i] == q.pitches[i] ? _mint : _sand)
+                            ? (i < _written.length &&
+                                      _written[i] == q.pitches[i]
+                                  ? _mint
+                                  : _sand)
                             : Colors.white,
                         borderRadius: BorderRadius.circular(10),
                         border: i == _written.length
@@ -429,7 +444,10 @@ class _TheoryQuizState extends State<TheoryQuiz> {
                               i < _written.length ? q.label(_written[i]) : '—',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: _answered && _written[i] != q.pitches[i]
+                                color:
+                                    _answered &&
+                                        (i >= _written.length ||
+                                            _written[i] != q.pitches[i])
                                     ? _amber
                                     : _ink,
                               ),
@@ -809,6 +827,38 @@ class _TheoryQuizState extends State<TheoryQuiz> {
     );
   }
 
+  Widget _recommendation() {
+    final check = widget.progress.check(widget.assessment!)!;
+    final lesson = theoryLessons
+        .where((l) => l.id == check.recommendation)
+        .firstOrNull;
+    final pass = check.stage == 0
+        ? (lesson == null
+              ? '十个阶段的抽查题全部答对。可以选择阶段测验继续检查。'
+              : '先补最早出错的知识点，再顺着课程练下去。')
+        : (check.passed ? '本轮达到 80% 目标，可进入下一阶。' : '先补习错题对应的知识点，再用下一组题自测。');
+    final next =
+        lesson ??
+        (check.stage > 0 && check.stage < theoryStages.length
+            ? theoryStages[check.stage].lessons.first
+            : null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(pass, textAlign: TextAlign.center),
+        if (next != null && widget.studyBuilder != null)
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(
+                builder: (_) => widget.studyBuilder!(next),
+              ),
+            ),
+            child: Text('学习 · ${next.title}'),
+          ),
+      ],
+    );
+  }
+
   Widget _result() {
     final n = _questions.length, missed = _errors.length;
     return ListView(
@@ -832,10 +882,15 @@ class _TheoryQuizState extends State<TheoryQuiz> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  missed == 0 ? '完成这一组。可以回到课程继续下一课。' : '再听一次或回看知识提示，答对就能移出错题。',
-                  textAlign: TextAlign.center,
-                ),
+                if (_checking)
+                  _recommendation()
+                else
+                  Text(
+                    missed == 0
+                        ? '完成这一组。可以回到课程继续下一课。'
+                        : '再听一次或回看知识提示，答对就能移出错题。',
+                    textAlign: TextAlign.center,
+                  ),
                 if (widget.progress.temporary) const Text('本机暂时无法保存进度。'),
                 const SizedBox(height: 20),
                 if (missed > 0)
@@ -890,7 +945,7 @@ class _TheoryQuizState extends State<TheoryQuiz> {
                                           TheoryKind.staff => '看谱选音',
                                           TheoryKind.choose => '乐理辨析',
                                           TheoryKind.rhythm => '节奏点按',
-                                          TheoryKind.interval => '音程听辨',
+                                          TheoryKind.interval => '听音辨析',
                                           TheoryKind.scale => '补全音阶',
                                           TheoryKind.chord => '和弦听辨',
                                           TheoryKind.harmony => '和声进行',
@@ -928,6 +983,14 @@ class _TheoryQuizState extends State<TheoryQuiz> {
                             _dictation()
                           else
                             _options(),
+                          if (_checking &&
+                              !_answered &&
+                              _playing == null &&
+                              (!q.listening || _listened))
+                            TextButton(
+                              onPressed: () => setState(() => _submit(false)),
+                              child: const Text('还不会，加入复习'),
+                            ),
                         ],
                       ),
                     ),

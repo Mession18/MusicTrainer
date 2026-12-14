@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'theory_content.dart';
 import 'theory_progress.dart';
 import 'theory_quiz.dart';
+import 'lesson_guide.dart';
+import 'workshops.dart';
 
 const _ink = Color(0xff173f37);
 const _mint = Color(0xffdaeee3);
@@ -14,12 +16,24 @@ const _icons = [
   Icons.graphic_eq,
   Icons.stairs_outlined,
   Icons.piano_outlined,
+  Icons.av_timer_outlined,
+  Icons.rotate_right_rounded,
+  Icons.height,
+  Icons.queue_music,
+  Icons.swap_vert,
+  Icons.library_music_outlined,
 ];
 const _descriptions = [
   '认谱号、找音名、读升降',
   '辨时值、数休止、跟拍点按',
   '听距离、认调号、补全音阶',
   '辨和弦、听进行、写两小节',
+  '切分、复拍、三连音与不规则拍子',
+  '五度圈、关系调与三种小调',
+  '音程度数、性质、转位和等音',
+  '和弦转位、属七和弦与终止式',
+  '四种谱号、八度、移调与实音',
+  '力度、奏法、配器和曲式',
 ];
 
 class TheoryScreen extends StatefulWidget {
@@ -40,6 +54,77 @@ class _TheoryScreenState extends State<TheoryScreen> {
   late final _progress = widget.progress ?? TheoryProgress.shared;
   late final AppLifecycleListener _lifecycle;
   Timer? _rollover;
+  int _page = 0;
+  void _guide(TheoryLesson lesson) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LessonGuide(lesson: lesson, progress: _progress),
+      ),
+    );
+  }
+
+  void _check(int stage) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TheoryQuiz(
+          title: stage == 0 ? '起点测评' : '第 $stage 阶测验',
+          assessment: stage,
+          studyBuilder: (lesson) =>
+              LessonGuide(lesson: lesson, progress: _progress),
+          progress: _progress,
+          questions: _progress.paper(stage),
+        ),
+      ),
+    );
+  }
+
+  Widget _assessment(int stage) {
+    final past = _progress.check(stage);
+    final intro = stage == 0;
+    final next = theoryLessons
+        .where((l) => l.id == past?.recommendation)
+        .firstOrNull;
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            key: ValueKey('check-$stage'),
+            contentPadding: const EdgeInsets.symmetric(
+              vertical: 4,
+              horizontal: 14,
+            ),
+            leading: Icon(
+              past != null && past.passed
+                  ? Icons.verified_outlined
+                  : Icons.fact_check_outlined,
+              color: _ink,
+            ),
+            title: Text(
+              intro ? '起点测评' : '第 $stage 阶测验',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              past == null
+                  ? intro
+                        ? '每阶抽一道题，找适合你的起点'
+                        : '每课抽两题，答对 80% 建议进阶'
+                  : '上次 ${past.correct} / ${past.total}   ·   最佳 ${past.best} / ${past.total}',
+            ),
+            onTap: () => _check(stage),
+            trailing: const Icon(Icons.chevron_right),
+          ),
+          if (next != null)
+            TextButton(
+              onPressed: () => _guide(next),
+              child: Text('建议先学 · ${next.title}'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -85,17 +170,15 @@ class _TheoryScreenState extends State<TheoryScreen> {
   Widget _today() {
     final count = _progress.dailyDone, total = _progress.dailyCount;
     final wrong = _progress.mistakes;
-    final next = theoryLessons.firstWhere(
-      (l) => l.questions.any((q) => !_progress.passed(q.id)),
-      orElse: () => theoryLessons.first,
-    );
+    final next = _progress.nextLesson;
+    final stage = theoryStages.firstWhere((s) => s.lessons.contains(next));
     final done = count == total;
     return Container(
       decoration: BoxDecoration(
         color: _ink,
         borderRadius: BorderRadius.circular(24),
       ),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -103,7 +186,7 @@ class _TheoryScreenState extends State<TheoryScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '今日五题  ·  $count / $total',
+                  '第 ${stage.number} 阶   /   ${stage.title}',
                   style: const TextStyle(
                     color: _sand,
                     fontWeight: FontWeight.w600,
@@ -115,9 +198,7 @@ class _TheoryScreenState extends State<TheoryScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            done
-                ? '今日五题已完成'
-                : lessonByQuestion[_progress.remainingToday.first.id]!.title,
+            next.title,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 23,
@@ -131,24 +212,30 @@ class _TheoryScreenState extends State<TheoryScreen> {
           ),
           const SizedBox(height: 18),
           FilledButton.icon(
-            key: const ValueKey('theory-today'),
+            key: const ValueKey('theory-guide'),
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xffffe7c0),
               foregroundColor: _ink,
             ),
-            onPressed: done
-                ? () => _lesson(next)
-                : () => _quiz('今日五题', _progress.remainingToday),
+            onPressed: () => _guide(next),
             icon: const Icon(Icons.play_arrow_rounded),
             label: Text(
-              done
-                  ? (_progress.mastered == theoryQuestions.length
-                        ? '从头复习'
-                        : '继续课程')
-                  : count == 0
-                  ? '开始练习'
-                  : '继续今日练习',
+              _progress.mastered == theoryQuestions.length
+                  ? '从头复习'
+                  : _progress.attempts == 0
+                  ? '开始第一课'
+                  : '继续学习',
             ),
+          ),
+          const SizedBox(height: 4),
+          TextButton.icon(
+            key: const ValueKey('theory-today'),
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: done
+                ? () => setState(() => _page = 1)
+                : () => _quiz('今日五题', _progress.remainingToday),
+            icon: Icon(done ? Icons.check_circle_outline : Icons.edit_note),
+            label: Text(done ? '今日五题已完成 · 去练专项' : '今日五题  $count / $total'),
           ),
         ],
       ),
@@ -180,6 +267,14 @@ class _TheoryScreenState extends State<TheoryScreen> {
             onTap: mistakes.isEmpty ? null : () => _quiz('错题重练', mistakes),
           ),
         ),
+        if (_progress.due.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.history_rounded),
+            title: Text('间隔复习 · ${_progress.due.length} 题'),
+            subtitle: const Text('每次最多十题，正确后延长复习间隔'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _quiz('间隔复习', _progress.due.take(10).toList()),
+          ),
         if (latest != null) ...[
           const SizedBox(height: 8),
           Card(
@@ -296,6 +391,12 @@ class _TheoryScreenState extends State<TheoryScreen> {
               style: const TextStyle(height: 1.65, fontSize: 15),
             ),
             const SizedBox(height: 16),
+            OutlinedButton.icon(
+              key: ValueKey('guide-open-${lesson.id}'),
+              onPressed: () => _guide(lesson),
+              icon: const Icon(Icons.volume_up_outlined),
+              label: const Text('听例子，跟着练'),
+            ),
             FilledButton.tonalIcon(
               key: ValueKey('theory-lesson-${lesson.id}'),
               onPressed: () => _lesson(lesson),
@@ -353,6 +454,26 @@ class _TheoryScreenState extends State<TheoryScreen> {
                 ),
               ),
       ),
+      bottomNavigationBar: stage != null
+          ? null
+          : NavigationBar(
+              selectedIndex: _page,
+              onDestinationSelected: (v) => setState(() => _page = v),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.auto_stories_outlined),
+                  label: '课程',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.headphones_outlined),
+                  label: '专项',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.insights_rounded),
+                  label: '复习与记录',
+                ),
+              ],
+            ),
       body: SafeArea(
         top: false,
         child: Center(
@@ -365,6 +486,7 @@ class _TheoryScreenState extends State<TheoryScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 return ListView(
+                  key: ValueKey('theory-list-$_page'),
                   padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
                   children: [
                     if (_progress.temporary)
@@ -375,13 +497,20 @@ class _TheoryScreenState extends State<TheoryScreen> {
                           style: TextStyle(color: Color(0xff8a4b13)),
                         ),
                       ),
-                    if (stage == null) ...[
+                    if (stage != null) ...[
+                      _assessment(stage.number),
+                      const SizedBox(height: 10),
+                      for (final (i, l) in stage.lessons.indexed)
+                        _lessonTile(l, i + 1),
+                    ] else if (_page == 0) ...[
                       _today(),
+                      const SizedBox(height: 14),
+                      LabShortcuts(_progress),
+                      const SizedBox(height: 6),
+                      _assessment(0),
                       const SizedBox(height: 12),
-                      _progressPanel(),
-                      const SizedBox(height: 22),
                       const Text(
-                        '乐理课程',
+                        '系统课程 · 10 阶 36 课',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 20,
@@ -389,9 +518,27 @@ class _TheoryScreenState extends State<TheoryScreen> {
                       ),
                       const SizedBox(height: 12),
                       for (final item in theoryStages) _stageTile(item),
-                    ] else ...[
-                      for (final (i, l) in stage.lessons.indexed)
-                        _lessonTile(l, i + 1),
+                    ] else if (_page == 1)
+                      ...workshopPlan(context, _progress)
+                    else ...[
+                      _progressPanel(),
+                      const SizedBox(height: 20),
+                      const Text(
+                        '阶段测验',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        '已达标 ${theoryStages.where((s) => _progress.check(s.number)?.passed == true).length} / ${theoryStages.length} 阶 · 以上次测验为准',
+                      ),
+                      if (_progress.check(0) != null) _assessment(0),
+                      for (final item in theoryStages)
+                        if (_progress.check(item.number) != null)
+                          _assessment(item.number),
+                      const SizedBox(height: 18),
+                      ...workshopLog(context, _progress),
                     ],
                   ],
                 );

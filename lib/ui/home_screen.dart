@@ -66,7 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     }),
                     title: Text(kind?.label ?? '乐理'),
                     subtitle: Text(switch (kind) {
-                      null => '识谱、节奏、音程与和声',
+                      null => '36 课 · 听音、读谱与节奏训练',
                       Instrument.cello => '24 课与十册伴学',
                       Instrument.piano => '键盘定位与左右手分练',
                       _ => '${kind.clefLabel} · 空弦到短曲',

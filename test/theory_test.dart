@@ -9,9 +9,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('every lesson is reachable with unique stable question keys', () {
-    expect(theoryStages.map((s) => s.number), [1, 2, 3, 4]);
-    expect(theoryLessons.length, 12);
-    expect(theoryLessons.map((l) => l.id).toSet(), hasLength(12));
+    expect(theoryStages.map((s) => s.number), List.generate(10, (i) => i + 1));
+    expect(theoryLessons.length, 36);
+    expect(theoryQuestions, hasLength(204));
+    expect(theoryLessons.map((l) => l.id).toSet(), hasLength(36));
     final all = theoryStages.expand((s) => s.questions).toList();
     expect(theoryQuestions, hasLength(all.length));
     expect(all.map((q) => q.kind).toSet(), TheoryKind.values.toSet());

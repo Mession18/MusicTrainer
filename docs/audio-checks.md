@@ -23,6 +23,19 @@ flutter test test/acoustic_feedback_test.dart test/book_three_phrases_test.dart 
 
 测试包括合成信号的音准误差、长音和重复音的波形、休止与循环边界、播放器取消和恢复、权限弹窗期间退出、原生录音流中断、回听的长度与清除。模拟录音流走实际音高分析代码。测试无法代替手机扬声器、蓝牙路由和真实琴声的听感检查。
 
+## v2.2.0 乐理与专项训练
+
+```sh
+flutter test test/theory_test.dart test/theory_widget_test.dart test/theory_advanced_test.dart
+flutter test test/theory_path_test.dart test/theory_training_widget_test.dart
+flutter test test/ear_lab_test.dart test/ear_lab_widget_test.dart test/sight_lab_test.dart test/sight_lab_widget_test.dart
+```
+
+- 36 个有声示例均用真实钢琴采样渲染，检查各起音附近的波形，核对常速与慢速音高顺序。另用[一分钟听音自测](ear-training.md#一分钟听音自测)对照旋律音程、和弦、终止式和短句。
+- 模拟器从旧版覆盖升级后，起点测评按题计入课程答题，未答完整张测评卷未计整轮。听音训练「高低方向」走完五题并重启，保留成绩与当日专项进度。第十阶「乐句与曲式」慢放时系统显示活动音轨。
+- 「短句视奏」在次中音谱号 75 BPM 下完成预备、点键和反馈。临时 Android 系统虚拟 MIDI 服务向高音谱号短句送入 C4、E4、D4、F4，对照页列出的输入吻合，与目标不同的音均可复查。该服务未打入正式包。
+- 12/8、每分钟 72 大拍的「看谱点拍」已验证点按和逐题反馈。各类节奏的抢拍、拖拍、漏拍和多点用自动化输入核对。模拟器关闭宿主音频，无法估计实际 USB 键盘延迟、蓝牙声画差或扬声器听感。
+
 ## v2.1.0 弦乐、钢琴双手与键盘输入
 
 ```sh

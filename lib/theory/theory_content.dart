@@ -1,4 +1,5 @@
 import 'theory_rhythm.dart';
+import 'theory_advanced.dart';
 
 /// Use spoken names in labels. The staff itself uses vector symbols, so
 /// the exercise remains readable on devices lacking music glyphs.
@@ -550,6 +551,7 @@ final theoryStages = <TheoryStage>[
       ],
     ),
   ]),
+  ...buildAdvancedStages(),
 ];
 
 final theoryLessons = [for (final stage in theoryStages) ...stage.lessons];

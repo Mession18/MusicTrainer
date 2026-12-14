@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'theory_content.dart';
+import 'theory_path.dart';
 
 /// The theory notebook never reads or writes instrument histories.
 class TheoryProgress extends ChangeNotifier {
@@ -33,6 +34,75 @@ class TheoryProgress extends ChangeNotifier {
   File? _file;
   Future<void>? _load;
   Future<void> _pending = Future.value();
+
+  final _reviews = ReviewSchedule();
+  final _workouts = <LabResult>[];
+  final _checks = <int, TheoryCheck>{};
+  List<LabResult> get workouts => List.unmodifiable(_workouts);
+  TheoryCheck? check(int stage) => _checks[stage];
+  List<TheoryQuestion> paper(int stage) =>
+      theoryPaper(stage, _checks[stage]?.attempts ?? 0);
+  int get today => theoryDay(_clock());
+  List<TheoryQuestion> get due => [
+    for (final id in _reviews.due(today))
+      if (passed(id)) theoryQuestions[id]!,
+  ];
+  TheoryLesson get nextLesson => theoryLessons.firstWhere(
+    (l) => count(l.questions) < l.questions.length,
+    orElse: () => theoryLessons.first,
+  );
+
+  void recordWorkout(
+    LabTrack track,
+    String skill,
+    int level,
+    int correct,
+    int total,
+  ) {
+    if (!ready ||
+        total < 1 ||
+        level < 1 ||
+        level > 3 ||
+        correct < 0 ||
+        correct > total ||
+        skill.isEmpty) {
+      return;
+    }
+    _today();
+    _workouts.insert(0, LabResult(track, skill, today, level, correct, total));
+    if (_workouts.length > 120) _workouts.removeLast();
+    _save();
+  }
+
+  void finishCheck(
+    int stage,
+    List<TheoryQuestion> paper,
+    List<TheoryQuestion> missed,
+  ) {
+    if (!ready || stage < 0 || stage > theoryStages.length || paper.isEmpty) {
+      return;
+    }
+    final errors = missed
+        .where(paper.contains)
+        .map((q) => q.id)
+        .toSet()
+        .toList();
+    final prior = _checks[stage];
+    final correct = paper.length - errors.length;
+    final best =
+        prior != null && prior.total == paper.length && prior.best > correct
+        ? prior.best
+        : correct;
+    _checks[stage] = TheoryCheck(
+      stage,
+      (prior?.attempts ?? 0) + 1,
+      paper.length,
+      correct,
+      best,
+      errors,
+    );
+    _save();
+  }
 
   int get attempts => _attempts;
   int get hits => _hits;
@@ -95,6 +165,19 @@ class TheoryProgress extends ChangeNotifier {
         _plan = plan;
         _done.addAll(done);
         _last = last;
+        _reviews.restore(raw['reviews']);
+        if (raw['workouts'] case final List rounds) {
+          for (final row in rounds.take(120)) {
+            if (LabResult.read(row) case final entry?) _workouts.add(entry);
+          }
+        }
+        if (raw['checks'] case final List checks) {
+          for (final row in checks) {
+            if (TheoryCheck.read(row) case final entry?) {
+              _checks[entry.stage] = entry;
+            }
+          }
+        }
       }
       _file = file;
     } catch (_) {
@@ -132,16 +215,18 @@ class TheoryProgress extends ChangeNotifier {
             : priority.indexOf(a).compareTo(priority.indexOf(b));
       });
     }
-    _plan = [
+    _plan = <String>{
       ..._wrong,
+      ...due.take(2).map((q) => q.id),
       ...ordered.where((id) => !_tried.containsKey(id)),
+      ...due.map((q) => q.id),
       ...weakest,
-    ].take(5).toList();
+    }.take(5).toList();
     return true;
   }
 
   void refreshDay() {
-    if (ready && _today()) _notify();
+    if (ready && _today()) _save();
   }
 
   void answer(TheoryQuestion q, bool correct) {
@@ -160,6 +245,11 @@ class TheoryProgress extends ChangeNotifier {
       _correct.remove(id);
       _wrong.add(id);
     }
+    _reviews.update(id, correct, today);
+    _save();
+  }
+
+  void _save() {
     final file = _file;
     if (file != null) {
       final raw = jsonEncode({
@@ -172,6 +262,9 @@ class TheoryProgress extends ChangeNotifier {
         'plan': _plan,
         'done': _done.toList(),
         'last': _last,
+        'reviews': _reviews.toJson(),
+        'workouts': _workouts.map((e) => e.toJson()).toList(),
+        'checks': _checks.values.map((e) => e.toJson()).toList(),
       });
       _pending = _pending.then((_) async {
         try {

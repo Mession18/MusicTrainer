@@ -1,6 +1,6 @@
 # MusicTrainer · 音乐教学与陪练
 
-[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v2.1.0（构建号 12） · [开发计划与验证范围](docs/roadmap.md) · [代码许可证](LICENSE)
+[下载 Android 测试版 APK](https://github.com/Mession18/MusicTrainer/releases/latest) · v2.2.0（构建号 13） · [开发计划与验证范围](docs/roadmap.md) · [代码许可证](LICENSE)
 
 在首页左上角点当前乐器名，切换大提琴、小提琴、中提琴、钢琴或乐理。重开应用会回到上次选择的方向。四种乐器分别保存选曲、练习位置、记录和每日计划，也能导入[自己的 MuseScore、MusicXML 或 MIDI 文件](#曲谱导入)。旧版大提琴档案和曲谱留在原目录。
 
@@ -10,12 +10,30 @@
 | [小提琴](docs/string-course.md) | 6 阶 24 课。从高音谱号与四根空弦练到换弦、半音、连弓和《晨光进行曲》。另有 48 份音阶、琶音练习。 |
 | [中提琴](docs/string-course.md) | 6 阶 24 课。从中音谱号第三线的中央 C 练到低二指与高二指、四指与空弦的选择和《四弦庆典》。另有 48 份音阶、琶音练习。 |
 | [钢琴](docs/piano-course.md) | 6 阶 24 课，左右手各 12 课，可配成 12 首双手练习。另有 5 组双音与和弦练习。可点屏幕琴键，也可连接 [Android MIDI 键盘](docs/midi-keyboard.md)。 |
-| [乐理](docs/theory.md) | 4 阶段、12 课、60 题。看谱、听辨、点拍、补音阶和两小节听写。每日 5 题，错题优先。 |
+| [乐理](docs/theory.md) | 10 阶 36 课、204 道课内题和 20 个随机训练专项。含课程讲解与有声示范、起点测评、阶段测验和间隔复习。 |
 
 <p>
   <img src="docs/screens/directions.png" width="235" alt="首页选择学习方向">
   <img src="docs/screens/violin.png" width="235" alt="小提琴课程与每日任务">
   <img src="docs/screens/theory.png" width="235" alt="乐理看谱答题与正确音回听">
+</p>
+
+## 先试试听音和读谱
+
+[一分钟听音自测](https://github.com/Mession18/MusicTrainer/releases/download/v2.2.0/MusicTrainer-Ear.mp3) · [核对四道题的答案](docs/ear-training.md#一分钟听音自测) · [十阶学习路线](docs/theory-path.md)
+
+首页左上角切换到「乐理」。从第一课看三个谱号上的中央 C，点「播放示范」或「75% 慢速」，再试着跟唱、点拍和答题。已有基础可以先做十题「起点测评」，按结果进入推荐的课。
+
+| 专项训练 | 练习方法 |
+| --- | --- |
+| [听音 · 10 项](docs/ear-training.md) | 先听高低，再练找键、旋律音程与和声音程、音阶调式、三和弦、转位、七和弦、终止式和旋律复弹。 |
+| [读谱 · 7 项](docs/sight-reading.md) | 高音、低音、中音、次中音四种谱号可混合出题。从限时认音练到短句视奏，用屏幕或 MIDI 键盘跟拍。 |
+| [节奏 · 3 项](docs/theory.md#节奏训练) | 看谱点拍、听后模拍及节奏听写。两小节一题，可选八分、十六分或复拍子。 |
+
+<p>
+  <img src="docs/screens/theory-hub.png" width="235" alt="乐理学习首页与十阶系统课程">
+  <img src="docs/screens/ear-chord.png" width="235" alt="七和弦的分解示范与对听">
+  <img src="docs/screens/sight-dual.png" width="235" alt="次中音谱号两小节跟拍视奏与键盘">
 </p>
 
 ## 试一节新课
